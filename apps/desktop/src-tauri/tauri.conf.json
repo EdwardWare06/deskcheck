@@ -50,7 +50,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDc5RTM5M0RENEEwMDZGNDEKUldSQmJ3QkszWlBqZVhDUjNtZVdobUs5Z2FHMExiWlZWa3ZZcmFHWnVRU2lTRnUwajNaNzFXclMK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDMyMkQyMTk1MURDQjNGRUIKUldUclA4c2RsU0V0TWdJWEpxSG5EbE5WbmFsUjd4L3JadDUwNngvM2VLZUYxWlU5SkR0azBmWXYK",
       "endpoints": ["https://github.com/EdwardWare06/deskcheck/releases/latest/download/latest.json"],
       "windows": {
         "installMode": "passive"

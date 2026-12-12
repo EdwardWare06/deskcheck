@@ -80,6 +80,18 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      # A wrong password otherwise fails every bundle job after its full build.
+      - name: Signing key and password work
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          echo probe > "$RUNNER_TEMP/probe.txt"
+          if ! pnpm --filter @deskcheck/desktop tauri signer sign "$RUNNER_TEMP/probe.txt" > /dev/null; then
+            echo "::error::The updater key couldn't be unlocked with TAURI_SIGNING_PRIVATE_KEY_PASSWORD. Set both secrets again from the files in ~/.tauri. See docs/RELEASING.md."
+            exit 1
+          fi
+
       - name: Tag matches the app version
         run: |
           conf=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")

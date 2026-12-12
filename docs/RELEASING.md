@@ -108,6 +108,8 @@ gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD < ~/.tauri/deskcheck-updater.ke
 
 Check with `gh secret list`. To make a new key (for example after a leak), run `pnpm --filter @deskcheck/desktop tauri signer generate -w ~/.tauri/deskcheck-updater.key` with a new password, put the contents of `deskcheck-updater.key.pub` in `tauri.conf.json`, and set both secrets again. Copies with the old public key can't verify updates signed with the new one, so they need one manual install.
 
+The password file must hold the password alone, with no line break at the end: `gh secret set` drops a trailing line break, so a password that really ends in one never matches on GitHub. Writing it with `node -e "process.stdout.write(require('crypto').randomBytes(24).toString('hex'))" > ~/.tauri/deskcheck-updater.key.password` avoids that. The release workflow's first job tries the key, so a wrong password stops the release in a minute rather than after the builds.
+
 **Private repositories.** The app downloads the feed and the update files without signing in to GitHub. While the repository is private, those downloads fail, so installed copies never see an update (the check fails quietly; **Check for updates** says it couldn't check). Updates start working once the repository is public. Until then, hand out new versions as before. Hosting the feed somewhere public (for example a separate public repository that only holds releases) would also work, but isn't set up.
 
 ## The relay (optional)
