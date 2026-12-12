@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use deskcheck_exam_format::{Exam, GradeOutcome, GradingMethod, auto_grade, grading_method, parse_exam, to_toml};
 use deskcheck_host::{
@@ -16,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use ts_rs::TS;
 
+use super::coderun::ExamRunner;
 use super::grading::{GradeBook, effective_points};
 use super::library::{exam_path, exams_dir};
 use crate::integrity::now_ms;
@@ -129,6 +131,13 @@ pub struct ResultsTable {
 
 fn sessions_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("sessions");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+/// Scratch space for compiling and running code.
+pub(crate) fn runs_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("runs");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     Ok(dir)
 }
@@ -288,6 +297,7 @@ async fn begin<R: Runtime>(
         port: deskcheck_host::DEFAULT_PORT,
         advertise: true,
         roster,
+        runner: Some(Arc::new(ExamRunner::new(runs_dir(app)?))),
     })
     .await
     .map_err(|e| e.to_string())?;

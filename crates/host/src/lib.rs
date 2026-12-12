@@ -4,6 +4,7 @@
 //! advertisement, and returns a [`HostHandle`] for the instructor UI.
 
 mod discovery;
+mod run;
 mod server;
 mod session;
 mod store;
@@ -19,6 +20,7 @@ use deskcheck_exam_format::Exam;
 use deskcheck_protocol::{JOIN_CODE_ALPHABET, JOIN_CODE_LENGTH};
 use tokio::sync::{broadcast, oneshot};
 
+pub use run::CodeRunner;
 pub use session::{Command, GRACE_MS};
 pub use types::*;
 
@@ -40,6 +42,8 @@ pub struct HostConfig {
     pub advertise: bool,
     /// Student IDs allowed to join; `None` admits anyone with the code.
     pub roster: Option<Vec<String>>,
+    /// Runs students' code when they press Run; `None` turns Run off.
+    pub runner: Option<Arc<dyn CodeRunner>>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -146,6 +150,14 @@ pub async fn start(config: HostConfig) -> Result<HostHandle, HostError> {
     };
     if config.roster.is_some() {
         session.set_roster(config.roster)?;
+    }
+    if let Some(runner) = config.runner {
+        session.set_runs(run::RunPool::start(Arc::clone(&runner)));
+        let runnable: Vec<_> = session.runnable_questions();
+        if !runnable.is_empty() {
+            // Downloads compilers if needed, which can take minutes; don't hold up hosting.
+            let _ = thread::Builder::new().name("deskcheck-run-prepare".into()).spawn(move || runner.prepare(&runnable));
+        }
     }
     let join_code = session.join_code().to_owned();
     let exam_title = session.snapshot(now_ms()).exam_title;

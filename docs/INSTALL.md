@@ -58,6 +58,15 @@ Some campus and guest Wi-Fi networks don't let computers talk to each other. If 
 
 During an exam the student's computer is locked to Deskcheck. They can still finish if the connection drops: their work is saved on their computer and sent to yours when it's back.
 
+## Running code (optional)
+
+Students' code runs on your computer, in Docker, when they press Run on a code question, and when you press Run tests while grading. Without Docker, everything else works and Run tells students it isn't available.
+
+1. Install Docker Desktop from docker.com (choose Apple chip or Intel chip to match your Mac) and open it once.
+2. Leave it running when you host an exam. If it isn't running, the dialog that opens the waiting room tells you.
+
+The first time an exam uses a language, Deskcheck downloads that language's compiler, which can take a few minutes; hosting starts this download in the background. Student code runs with no network access and limited memory and time.
+
 ## Where your data is
 
 Everything is kept on your Mac, in:

@@ -45,6 +45,7 @@ async fn main() {
         port: deskcheck_host::DEFAULT_PORT,
         advertise: true,
         roster: None,
+        runner: None,
     })
     .await
     .expect("start hosting");

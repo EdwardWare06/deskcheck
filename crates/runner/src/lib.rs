@@ -133,21 +133,25 @@ pub fn suggested_points(tests: &[TestResult], max_points: f64) -> f64 {
     (max_points * passed / total * 100.0).round() / 100.0
 }
 
-/// Compile `submitted` and run every test of `question` in `sandbox`. `work`
-/// is an empty directory for the job's files; the caller removes it.
-pub fn run_tests(
+/// Compiled code, ready to run.
+struct Built {
+    lang: &'static Language,
+    run: Vec<String>,
+    /// Compiler warnings, if any.
+    output: Option<String>,
+}
+
+/// Write the job's files to `work` and compile them. The inner `Err` is the
+/// student's compile error; the outer one means we couldn't try.
+fn build(
     sandbox: &dyn Sandbox,
     work: &Path,
     question: &CodeQuestion,
-    max_points: f64,
     submitted: &[FileContent],
-) -> Result<TestReport, RunError> {
+) -> Result<Result<Built, String>, RunError> {
     let lang = language(&question.language).ok_or_else(|| RunError::UnknownLanguage(question.language.clone()))?;
     if lang.image.starts_with("deskcheck/") {
         return Err(RunError::NoImage(lang.name.clone()));
-    }
-    if question.tests.is_empty() {
-        return Err(RunError::NoTests);
     }
     let files = job_files(question, submitted);
     for f in &files {
@@ -159,43 +163,80 @@ pub fn run_tests(
     open_to_sandbox_user(work)?;
     sandbox.prepare(lang)?;
 
+    let mut output = None;
+    if let Some(compile) = &lang.compile {
+        let argv = expand(compile, lang, &files);
+        let f = sandbox.exec(lang, work, &argv, "", sandbox::compile_limits(), true)?;
+        let text = format!("{}{}", f.stdout, f.stderr).trim().to_owned();
+        match f.exit {
+            Exit::Code(0) => output = Some(text).filter(|o| !o.is_empty()),
+            Exit::TimedOut => return Ok(Err("Compiling took too long.".into())),
+            _ => return Ok(Err(if text.is_empty() { "The code didn't compile.".into() } else { text })),
+        }
+    }
+    Ok(Ok(Built { lang, run: expand(&lang.run, lang, &files), output }))
+}
+
+fn limits_of(question: &CodeQuestion) -> Limits {
+    Limits { time: Duration::from_millis(u64::from(question.time_limit_ms)), memory_mb: question.memory_limit_mb }
+}
+
+/// Compile `submitted` and run every test of `question` in `sandbox`. `work`
+/// is an empty directory for the job's files; the caller removes it.
+pub fn run_tests(
+    sandbox: &dyn Sandbox,
+    work: &Path,
+    question: &CodeQuestion,
+    max_points: f64,
+    submitted: &[FileContent],
+) -> Result<TestReport, RunError> {
+    if question.tests.is_empty() {
+        return Err(RunError::NoTests);
+    }
     let mut report = TestReport {
-        language: lang.name.clone(),
+        language: language(&question.language).map_or_else(|| question.language.clone(), |l| l.name.clone()),
         compile_error: None,
         compile_output: None,
         tests: Vec::new(),
         suggested_points: 0.0,
         max_points,
     };
-
-    if let Some(compile) = &lang.compile {
-        let argv = expand(compile, lang, &files);
-        let f = sandbox.exec(lang, work, &argv, "", sandbox::compile_limits(), true)?;
-        let output = format!("{}{}", f.stdout, f.stderr).trim().to_owned();
-        match f.exit {
-            Exit::Code(0) => report.compile_output = Some(output).filter(|o| !o.is_empty()),
-            Exit::TimedOut => {
-                report.compile_error = Some("Compiling took too long.".into());
-                return Ok(report);
-            }
-            _ => {
-                report.compile_error = Some(if output.is_empty() { "The code didn't compile.".into() } else { output });
-                return Ok(report);
-            }
+    let built = match build(sandbox, work, question, submitted)? {
+        Ok(b) => b,
+        Err(e) => {
+            report.compile_error = Some(e);
+            return Ok(report);
         }
-    }
-
-    let run = expand(&lang.run, lang, &files);
-    let limits = Limits {
-        time: Duration::from_millis(u64::from(question.time_limit_ms)),
-        memory_mb: question.memory_limit_mb,
     };
+    report.compile_output = built.output.clone();
     for t in &question.tests {
-        let f = sandbox.exec(lang, work, &run, &t.stdin, limits, false)?;
+        let f = sandbox.exec(built.lang, work, &built.run, &t.stdin, limits_of(question), false)?;
         report.tests.push(judge(t, f));
     }
     report.suggested_points = suggested_points(&report.tests, max_points);
     Ok(report)
+}
+
+/// What happened when a student pressed Run.
+#[derive(Debug, Clone)]
+pub enum RunOnce {
+    CompileError(String),
+    Ran(Finished),
+}
+
+/// Compile `submitted` and run it once with the student's own input, as the
+/// Run button does during an exam.
+pub fn run_once(
+    sandbox: &dyn Sandbox,
+    work: &Path,
+    question: &CodeQuestion,
+    submitted: &[FileContent],
+    stdin: &str,
+) -> Result<RunOnce, RunError> {
+    match build(sandbox, work, question, submitted)? {
+        Err(e) => Ok(RunOnce::CompileError(e)),
+        Ok(b) => Ok(RunOnce::Ran(sandbox.exec(b.lang, work, &b.run, stdin, limits_of(question), false)?)),
+    }
 }
 
 fn judge(test: &deskcheck_exam_format::TestCase, f: Finished) -> TestResult {

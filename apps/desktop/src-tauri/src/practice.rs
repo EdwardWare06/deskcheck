@@ -6,13 +6,18 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use deskcheck_exam_format::{Answer, Exam, GradeOutcome, SAMPLE_EXAM, StudentExam, auto_grade, parse_exam, student_view};
+use deskcheck_exam_format::{
+    Answer, Exam, FileContent, GradeOutcome, QuestionKind, SAMPLE_EXAM, StudentExam, auto_grade, parse_exam, student_view,
+};
+use deskcheck_host::CodeRunner;
 use deskcheck_integrity::{Level, assess};
-use deskcheck_protocol::{IntegrityEvent, Receipt, answers_digest};
+use deskcheck_protocol::{IntegrityEvent, Receipt, RunResult, answers_digest};
 use serde::Serialize;
-use tauri::State;
+use tauri::{AppHandle, Runtime, State};
 use ts_rs::TS;
 
+use crate::instructor::coderun::{ExamRunner, detect_sandbox};
+use crate::instructor::hosting::runs_dir;
 use crate::integrity::now_ms;
 
 #[derive(Default)]
@@ -91,6 +96,46 @@ pub fn practice_start(state: State<'_, PracticeState>, exam: Option<Exam>) -> Re
     let view = student_view(&exam, now_ms());
     *state.0.lock().expect("practice lock") = Some(Practice { exam, view: view.clone(), preview, timeline: Vec::new() });
     Ok(view)
+}
+
+/// Run code in practice or preview. Needs Docker on this computer, which an
+/// instructor previewing has and most students practicing don't.
+#[tauri::command]
+pub async fn practice_run<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, PracticeState>,
+    question_id: String,
+    files: Vec<FileContent>,
+    stdin: String,
+) -> Result<RunResult, String> {
+    let (question, preview) = {
+        let slot = state.0.lock().expect("practice lock");
+        let practice = slot.as_ref().ok_or("No practice exam is open.")?;
+        let question = practice.exam.questions.iter().find(|q| q.id == question_id).map(|q| q.kind.clone());
+        (question, practice.preview)
+    };
+    let Some(QuestionKind::Code(question)) = question else {
+        return Err("That isn't a code question.".into());
+    };
+    if !question.allow_run {
+        return Ok(RunResult::Unavailable { reason: "Running code is turned off for this question.".into() });
+    }
+    let runs = runs_dir(&app)?;
+    tokio::task::spawn_blocking(move || {
+        if let Err(problem) = detect_sandbox() {
+            let reason = if preview {
+                format!("{problem} In a real exam, Run uses Docker on your computer the same way.")
+            } else {
+                "Practice mode can't run code on this computer. In a real exam, Run compiles your code on your \
+                 instructor's computer and runs it with this input. For now, check your logic against the examples."
+                    .to_owned()
+            };
+            return RunResult::Unavailable { reason };
+        }
+        ExamRunner::new(runs).run(&question, &files, &stdin)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

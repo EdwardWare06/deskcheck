@@ -4,7 +4,8 @@
 use std::process::Command;
 
 use deskcheck_exam_format::{CodeQuestion, FileContent, OutputCompare, SourceFile, TestCase};
-use deskcheck_runner::{Local, TestStatus, run_tests};
+use deskcheck_runner::process::Exit;
+use deskcheck_runner::{Local, RunOnce, TestStatus, run_once, run_tests};
 
 fn has(program: &str, arg: &str) -> bool {
     let ok = Command::new(program).arg(arg).output().is_ok_and(|o| o.status.success());
@@ -32,7 +33,8 @@ fn question(language: &str, main: &str, tests: Vec<TestCase>) -> CodeQuestion {
         allow_run: false,
         stdin: None,
         tests,
-        time_limit_ms: 3000,
+        // Generous: a cold interpreter on a CI machine can take seconds to start.
+        time_limit_ms: 30_000,
         memory_limit_mb: 256,
         editor: None,
     }
@@ -88,4 +90,17 @@ fn java_compiles_once_and_reports_compile_errors() {
     assert!(report.compile_error.as_deref().is_some_and(|e| e.contains("Main.java")), "{report:?}");
     assert!(report.tests.is_empty());
     assert_eq!(report.suggested_points, 0.0);
+}
+
+#[test]
+fn run_once_uses_the_students_input() {
+    if !has(if cfg!(windows) { "python" } else { "python3" }, "--version") {
+        return;
+    }
+    let q = question("python", "main.py", vec![]);
+    let dir = tempfile::tempdir().unwrap();
+    let out = run_once(&Local, dir.path(), &q, &file("main.py", "print(input()[::-1])\n"), "abc\n").unwrap();
+    let RunOnce::Ran(f) = out else { panic!("{out:?}") };
+    assert_eq!(f.exit, Exit::Code(0));
+    assert_eq!(f.stdout.trim(), "cba");
 }

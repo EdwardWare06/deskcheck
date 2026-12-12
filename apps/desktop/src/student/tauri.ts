@@ -26,6 +26,8 @@ export const api = {
   reportIntegrity: (event: IntegrityEvent) => invoke<void>("report_integrity", { event }),
   practiceStart: (exam?: Exam) => invoke<StudentExam>("practice_start", { exam: exam ?? null }),
   practiceSubmit: (answers: Record<string, Answer>) => invoke<PracticeResults>("practice_submit", { answers }),
+  practiceRun: (questionId: string, files: FileContent[], stdin: string) =>
+    invoke<RunResult>("practice_run", { questionId, files, stdin }),
 
   liveJoin: (req: { code: string; name: string; studentId: string; address?: string }) =>
     invoke<void>("live_join", {

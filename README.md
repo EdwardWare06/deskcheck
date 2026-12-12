@@ -2,7 +2,7 @@
 
 A locked-down exam environment for programming courses. Students take exams in an editor that works like VS Code, on their own laptops, with the rest of the computer locked. Instructors host from their own computer: no server or accounts needed.
 
-> Status: one app for both roles. Students can join live exams and practice; instructors can write exams, preview them, host them, proctor them, grade them and export results. Code answers can be run against their tests while grading (Docker). Next: letting students run code during the exam, and the relay for networks that block local traffic.
+> Status: one app for both roles. Students can join live exams and practice; instructors can write exams, preview them, host them, proctor them, grade them and export results. Students can run their code during the exam, and instructors can run answers against the tests while grading; both use Docker on the instructor's computer. Next: the relay for networks that block local traffic.
 
 ## What's here
 
@@ -48,6 +48,7 @@ The sidebar has **Home** (what's live, recent exams and sessions, a getting-star
 - **Sessions** keeps every hosted session: open one to see results and each student's answers, activity and messages, or export a CSV.
 - **Grade answers** (or a question's column in the results) grades one question across the class: written answers and code by hand, with partial credit and comments; automatic grades can be overridden. Grades are kept in `grades.json` in the session's folder and are included in the CSV. Closing a session submits anyone who hadn't, so every student has results.
 - **Run tests**, on a code answer, compiles it and runs the question's tests in Docker, then suggests points by test weight. It needs Docker Desktop running; each language's image downloads the first time.
+- **Run during the exam.** On code questions that allow it, students press Run (or `Ctrl/Cmd+Enter`) and their code compiles and runs on the instructor's computer with their own input, within the question's time and memory limits. Each student has one run at a time, and a small queue keeps a class pressing Run at once from overloading the computer. Hosting downloads the compilers the exam needs in the background, and the host dialog warns if Docker isn't running. Run starts working as soon as Docker does, even mid-exam. Preview as student runs code the same way.
 
 Students are told once, in the waiting room, that the computer is monitored during the exam. They aren't shown what was recorded; only the instructor sees the activity log.
 

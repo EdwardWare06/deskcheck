@@ -58,6 +58,7 @@ fn main() {
             live::live_resume_info,
             practice::practice_start,
             practice::practice_submit,
+            practice::practice_run,
             preflight::preflight,
             preflight::app_info,
             instructor::library::library_list,

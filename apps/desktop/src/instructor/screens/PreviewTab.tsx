@@ -7,6 +7,10 @@ import { PracticeResultsScreen } from "../../student/screens/PracticeResults";
 import { api } from "../../student/tauri";
 import { onboarding } from "../data";
 
+/** Preview starts run one at a time: two overlapping starts (a quick reopen,
+ * or React's double effects in development) would both try to enter exam mode. */
+let starting: Promise<unknown> = Promise.resolve();
+
 type State =
   | { kind: "starting" }
   | { kind: "taking"; controller: PracticeController; startedAt: number }
@@ -26,11 +30,18 @@ export function PreviewTab({ exam, theme, onClose }: { exam: Exam; theme: "light
   useEffect(() => {
     let cancelled = false;
     setState({ kind: "starting" });
-    (async () => {
+    const start = starting.then(async () => {
+      if (cancelled) return;
       try {
         const studentExam = await api.practiceStart(exam);
+        // A preview left open by a crash or reload would block this one, and
+        // instructor mode never has a real exam to protect.
+        await api.examEnd().catch(() => {});
         const lockdown = await api.examBegin(false);
-        if (cancelled) return;
+        if (cancelled) {
+          await api.examEnd().catch(() => {});
+          return;
+        }
         const startedAt = Date.now();
         const controller = new PracticeController(studentExam, lockdown, (results) => {
           disposeExamModels();
@@ -44,7 +55,8 @@ export function PreviewTab({ exam, theme, onClose }: { exam: Exam; theme: "light
         await api.examEnd().catch(() => {});
         if (!cancelled) setState({ kind: "failed", message: String(e) });
       }
-    })();
+    });
+    starting = start;
     return () => {
       cancelled = true;
       controllerRef.current?.dispose();

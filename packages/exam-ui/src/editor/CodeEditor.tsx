@@ -179,6 +179,8 @@ export function CodeEditor(props: CodeEditorProps) {
       editor.setModel(null);
       editor.dispose();
       editorRef.current = null;
+      // A new editor (after a remount) must load the file again.
+      keyRef.current = null;
     };
   }, []);
 

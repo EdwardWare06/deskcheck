@@ -33,12 +33,25 @@ export function HostDialog({
   const [roster, setRoster] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Why students won't be able to press Run, when the exam lets them. */
+  const [runProblem, setRunProblem] = useState<string | null>(null);
 
   useEffect(() => {
-    if (examId) {
-      setError(null);
-      setBusy(false);
-    }
+    if (!examId) return;
+    setError(null);
+    setBusy(false);
+    setRunProblem(null);
+    let stale = false;
+    void (async () => {
+      const doc = await instructorApi.libraryRead(examId);
+      const runnable = doc.exam?.questions.some((q) => q.type === "code" && q.allow_run);
+      if (!runnable) return;
+      const problem = await instructorApi.runnerStatus();
+      if (!stale) setRunProblem(problem);
+    })().catch(() => {});
+    return () => {
+      stale = true;
+    };
   }, [examId]);
 
   const ids = parseRoster(roster);
@@ -119,6 +132,11 @@ export function HostDialog({
             }
             onChange={(e) => setRoster(e.target.value)}
           />
+        )}
+        {runProblem && (
+          <Banner tone="warn" title="Students won't be able to run their code yet">
+            {runProblem} Run starts working as soon as Docker is running, even during the exam.
+          </Banner>
         )}
         {error && (
           <Banner tone="danger" title="The waiting room couldn't open">

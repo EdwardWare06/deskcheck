@@ -1,6 +1,7 @@
 import type { ExamController, ExamViewState } from "@deskcheck/exam-ui";
 import type {
   Answer,
+  FileContent,
   IntegrityEvent,
   LockdownStatus,
   PracticeResults,
@@ -67,12 +68,9 @@ export class PracticeController implements ExamController {
     void api.reportIntegrity(event);
   }
 
-  async run(): Promise<RunResult> {
-    return {
-      status: "unavailable",
-      reason:
-        "Practice mode can't run code. In a real exam, Run compiles your code on your instructor's computer and runs it with this input. For now, check your logic against the examples.",
-    };
+  run(questionId: string, files: FileContent[], stdin: string): Promise<RunResult> {
+    // Runs on this computer if it has Docker; otherwise the reply explains.
+    return api.practiceRun(questionId, files, stdin);
   }
 
   submit(): Promise<void> {

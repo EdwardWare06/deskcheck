@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use deskcheck_exam_format::{Answer, Exam, StudentExam, seed_from, student_view};
+use deskcheck_exam_format::{Answer, Exam, QuestionKind, StudentExam, seed_from, student_view};
 use deskcheck_integrity::{Level, assess};
 use deskcheck_protocol::{
     ClientMessage, HostMessage, IntegrityEvent, JournalBody, JournalEntry, PROTOCOL_VERSION, PauseReason, Phase,
@@ -16,6 +16,7 @@ use deskcheck_protocol::{
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, mpsc, oneshot};
 
+use crate::run::{MAX_RUN_SOURCE, MAX_RUN_STDIN, RunPool};
 use crate::store::{Store, StoreError};
 use crate::types::*;
 
@@ -143,6 +144,8 @@ pub struct Session {
     students: HashMap<String, Student>,
     conns: HashMap<ConnId, Conn>,
     events: broadcast::Sender<HostEvent>,
+    /// Where students' Run requests go; `None` when this computer can't run code.
+    runs: Option<RunPool>,
 }
 
 fn random_hex(bytes: usize) -> String {
@@ -172,6 +175,7 @@ impl Session {
             students: HashMap::new(),
             conns: HashMap::new(),
             events,
+            runs: None,
         })
     }
 
@@ -203,11 +207,27 @@ impl Session {
                 Student { rec, answers, current_question, conn: None, disconnected_at: None, view: None, submit_through: None },
             );
         }
-        Ok(Self { exam, meta, roster, store, timing, students, conns: HashMap::new(), events })
+        Ok(Self { exam, meta, roster, store, timing, students, conns: HashMap::new(), events, runs: None })
     }
 
     pub fn join_code(&self) -> &str {
         &self.meta.join_code
+    }
+
+    pub(crate) fn set_runs(&mut self, runs: RunPool) {
+        self.runs = Some(runs);
+    }
+
+    /// Code questions students may run.
+    pub(crate) fn runnable_questions(&self) -> Vec<deskcheck_exam_format::CodeQuestion> {
+        self.exam
+            .questions
+            .iter()
+            .filter_map(|q| match &q.kind {
+                QuestionKind::Code(c) if c.allow_run => Some(c.clone()),
+                _ => None,
+            })
+            .collect()
     }
 
     pub fn set_roster(&mut self, ids: Option<Vec<String>>) -> Result<(), StoreError> {
@@ -422,19 +442,55 @@ impl Session {
                 self.store.add_message(Some(&key), &message)?;
                 let _ = self.events.send(HostEvent::StudentMessage { student_key: key, message });
             }
-            ClientMessage::Run { request_id, .. } => {
-                self.send(
-                    conn,
-                    HostMessage::RunResult {
-                        request_id,
-                        result: deskcheck_protocol::RunResult::Unavailable {
-                            reason: "Running code isn't set up on your instructor's computer.".into(),
-                        },
-                    },
-                );
+            ClientMessage::Run { request_id, question_id, files, stdin } => {
+                if let Err(result) = self.queue_run(conn, &key, request_id, &question_id, files, stdin, now) {
+                    self.send(conn, HostMessage::RunResult { request_id, result });
+                }
             }
         }
         Ok(())
+    }
+
+    /// Check a Run request and queue it; `Err` is the answer to send right away.
+    #[allow(clippy::too_many_arguments)]
+    fn queue_run(
+        &self,
+        conn: ConnId,
+        key: &str,
+        request_id: u32,
+        question_id: &str,
+        files: Vec<deskcheck_exam_format::FileContent>,
+        stdin: String,
+        now: u64,
+    ) -> Result<(), deskcheck_protocol::RunResult> {
+        use deskcheck_protocol::RunResult::Unavailable;
+        let unavailable = |reason: &str| Err(Unavailable { reason: reason.to_owned() });
+
+        let s = self.students.get(key).expect("student exists");
+        if s.rec.receipt.is_some() || s.rec.removed {
+            return unavailable("Your exam has been submitted.");
+        }
+        if !matches!(self.student_phase(s, now), Phase::Running { .. }) {
+            return unavailable("Run works while the exam is running.");
+        }
+        let Some(QuestionKind::Code(question)) = self.exam.questions.iter().find(|q| q.id == question_id).map(|q| &q.kind)
+        else {
+            return unavailable("That isn't a code question.");
+        };
+        if !question.allow_run {
+            return unavailable("Running code is turned off for this question.");
+        }
+        let Some(runs) = &self.runs else {
+            return unavailable("Your instructor's computer can't run code in this exam.");
+        };
+        if files.iter().map(|f| f.content.len() + f.name.len()).sum::<usize>() > MAX_RUN_SOURCE {
+            return unavailable("Your code is too large to run.");
+        }
+        if stdin.len() > MAX_RUN_STDIN {
+            return unavailable("The input is too large; keep it under 64 KB.");
+        }
+        let reply = self.conns.get(&conn).map(|c| c.tx.clone()).expect("the request came on this connection");
+        runs.submit(key, request_id, question.clone(), files, stdin, reply)
     }
 
     #[allow(clippy::too_many_arguments)]

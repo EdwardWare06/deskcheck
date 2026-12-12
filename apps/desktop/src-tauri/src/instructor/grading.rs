@@ -11,13 +11,14 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use deskcheck_exam_format::{Answer, GradeOutcome, GradingMethod, Question, QuestionKind, auto_grade, grading_method};
-use deskcheck_runner::{Docker, Sandbox, TestReport};
+use deskcheck_runner::TestReport;
 use deskcheck_host::StudentStatus;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, Runtime, State};
+use tauri::{AppHandle, Runtime, State};
 use ts_rs::TS;
 
-use super::hosting::{Hosting, load_session};
+use super::coderun::{detect_sandbox, job_dir};
+use super::hosting::{Hosting, load_session, runs_dir};
 use crate::integrity::now_ms;
 
 const FILE: &str = "grades.json";
@@ -262,17 +263,6 @@ pub async fn grade_set<R: Runtime>(
     book.save(&data.dir)
 }
 
-/// The sandbox to run code in: Docker, or in a debug build with
-/// `DESKCHECK_DEV_LOCAL_RUNNER=1`, this computer directly (for developing
-/// without Docker).
-fn sandbox() -> Result<Box<dyn Sandbox>, String> {
-    #[cfg(debug_assertions)]
-    if std::env::var_os("DESKCHECK_DEV_LOCAL_RUNNER").is_some() {
-        return Ok(Box::new(deskcheck_runner::Local));
-    }
-    Docker::detect().map(|(d, _)| Box::new(d) as Box<dyn Sandbox>).map_err(|e| e.to_string())
-}
-
 /// Compile one student's answer to a code question and run the question's
 /// tests. The result suggests points; it isn't saved as a grade.
 #[tauri::command]
@@ -300,14 +290,13 @@ pub async fn grading_run_tests<R: Runtime>(
         })
         .unwrap_or_default();
 
-    let runs = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("runs");
-    std::fs::create_dir_all(&runs).map_err(|e| e.to_string())?;
+    let runs = runs_dir(&app)?;
     let (code, points) = (code.clone(), question.points);
 
     let _one_at_a_time = grading.run.lock().await;
     tokio::task::spawn_blocking(move || {
-        let sandbox = sandbox()?;
-        let work = tempfile_in(&runs)?;
+        let sandbox = detect_sandbox()?;
+        let work = job_dir(&runs)?;
         let report = deskcheck_runner::run_tests(sandbox.as_ref(), &work, &code, points, &files);
         let _ = std::fs::remove_dir_all(&work);
         report.map_err(|e| e.to_string())
@@ -319,16 +308,7 @@ pub async fn grading_run_tests<R: Runtime>(
 /// Whether code can be run here, and if not, why (for the grading screen).
 #[tauri::command]
 pub async fn runner_status() -> Result<Option<String>, String> {
-    tokio::task::spawn_blocking(|| sandbox().err()).await.map_err(|e| e.to_string())
-}
-
-fn tempfile_in(dir: &Path) -> Result<std::path::PathBuf, String> {
-    let mut bytes = [0u8; 6];
-    let _ = getrandom::fill(&mut bytes);
-    let name: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    let path = dir.join(name);
-    std::fs::create_dir(&path).map_err(|e| e.to_string())?;
-    Ok(path)
+    tokio::task::spawn_blocking(|| detect_sandbox().err()).await.map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

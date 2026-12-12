@@ -20,6 +20,7 @@ async fn host(dir: &Path, port: u16, new: bool) -> HostHandle {
         port,
         advertise: false,
         roster: None,
+        runner: None,
     })
     .await
     .unwrap()

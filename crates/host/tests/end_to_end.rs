@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use deskcheck_exam_format::{Answer, SAMPLE_EXAM, parse_exam};
+use deskcheck_exam_format::{Answer, FileContent, SAMPLE_EXAM, parse_exam};
 use deskcheck_host::{Command, HostConfig, HostEvent, StudentStatus, start};
 use deskcheck_protocol::*;
 use futures_util::{SinkExt, StreamExt};
@@ -61,6 +61,7 @@ async fn a_student_takes_an_exam_over_the_network() {
         port: 0,
         advertise: false,
         roster: None,
+        runner: None,
     })
     .await
     .unwrap();
@@ -154,6 +155,7 @@ async fn forty_students_join_at_once() {
         port: 0,
         advertise: false,
         roster: None,
+        runner: None,
     })
     .await
     .unwrap();
@@ -212,6 +214,7 @@ async fn a_stopped_session_can_be_read_back() {
         port: 0,
         advertise: false,
         roster: None,
+        runner: None,
     })
     .await
     .unwrap();
@@ -267,6 +270,7 @@ async fn closing_a_session_submits_everyone() {
         port: 0,
         advertise: false,
         roster: None,
+        runner: None,
     };
 
     // Ended a moment ago, then closed: the offline student is submitted.
@@ -304,4 +308,70 @@ async fn closing_a_session_submits_everyone() {
     // And it stays that way.
     let snap = deskcheck_host::Archive::open(dir2.path()).unwrap().snapshot();
     assert_eq!(snap.students[0].status, StudentStatus::Submitted);
+}
+
+/// Stands in for Docker: echoes the input back, slowly enough to overlap.
+struct EchoRunner;
+
+impl deskcheck_host::CodeRunner for EchoRunner {
+    fn run(&self, question: &deskcheck_exam_format::CodeQuestion, files: &[FileContent], stdin: &str) -> RunResult {
+        std::thread::sleep(Duration::from_millis(300));
+        RunResult::Finished {
+            stdout: format!("{}:{}:{stdin}", question.language, files.len()),
+            stderr: String::new(),
+            exit_code: 0,
+            duration_ms: 300,
+            truncated: false,
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn students_run_code_while_the_exam_is_running() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = start(HostConfig {
+        session_dir: dir.path().to_owned(),
+        exam: Some(parse_exam(SAMPLE_EXAM).unwrap().exam),
+        instructor: "Dr. Hopper".into(),
+        port: 0,
+        advertise: false,
+        roster: None,
+        runner: Some(std::sync::Arc::new(EchoRunner)),
+    })
+    .await
+    .unwrap();
+    let mut ws = connect(host.port()).await;
+    send(&mut ws, &hello("Grace", "g1", None)).await;
+    recv_until(&mut ws, |m| matches!(m, HostMessage::Welcome { .. }).then_some(())).await;
+
+    let run = |request_id, question_id: &str| ClientMessage::Run {
+        request_id,
+        question_id: question_id.into(),
+        files: vec![FileContent { name: "main.cpp".into(), content: "int main() {}".into() }],
+        stdin: "1 2 3".into(),
+    };
+    let result_of = |id: u32| {
+        move |m| match m {
+            HostMessage::RunResult { request_id, result } if request_id == id => Some(result),
+            _ => None,
+        }
+    };
+
+    // Not before the exam starts.
+    send(&mut ws, &run(1, "sum-list")).await;
+    assert!(matches!(recv_until(&mut ws, result_of(1)).await, RunResult::Unavailable { .. }));
+
+    host.command(Command::Start).await.unwrap().unwrap();
+    send(&mut ws, &run(2, "sum-list")).await;
+    // A second press while the first is still going is turned away.
+    send(&mut ws, &run(3, "sum-list")).await;
+    assert_eq!(recv_until(&mut ws, result_of(3)).await, RunResult::Busy);
+    match recv_until(&mut ws, result_of(2)).await {
+        RunResult::Finished { stdout, .. } => assert_eq!(stdout, "cpp:1:1 2 3"),
+        other => panic!("{other:?}"),
+    }
+
+    // Only code questions run.
+    send(&mut ws, &run(4, "complexity")).await;
+    assert!(matches!(recv_until(&mut ws, result_of(4)).await, RunResult::Unavailable { .. }));
 }
