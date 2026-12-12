@@ -1,0 +1,108 @@
+# Language registry.
+#
+# Adding a language takes one entry here and a Docker image with its compiler.
+# Images are official multi-arch images (Intel and Apple Silicon), so nothing
+# has to be built or published; `deskcheck/` images don't exist yet, and code in
+# those languages can't be run. Command arguments may use these placeholders:
+#   {sources}  every source file the student submitted, space separated
+#   {main}     the main file's name, e.g. main.cpp
+#   {stem}     the main file's name without its extension, e.g. Main
+#
+# `monaco` is the Monaco editor language id used for syntax highlighting.
+
+[[language]]
+id = "c"
+name = "C"
+monaco = "c"
+extension = "c"
+main_file = "main.c"
+image = "gcc:14"
+compile = ["gcc", "-std=c17", "-O2", "-Wall", "-o", "main", "{sources}", "-lm"]
+run = ["./main"]
+
+[[language]]
+id = "cpp"
+name = "C++"
+monaco = "cpp"
+extension = "cpp"
+main_file = "main.cpp"
+image = "gcc:14"
+compile = ["g++", "-std=c++20", "-O2", "-Wall", "-o", "main", "{sources}"]
+run = ["./main"]
+
+[[language]]
+id = "csharp"
+name = "C#"
+monaco = "csharp"
+extension = "cs"
+main_file = "Program.cs"
+image = "deskcheck/runner-csharp"
+compile = ["deskcheck-build-csharp", "{sources}"]
+run = ["./app/Program"]
+
+[[language]]
+id = "java"
+name = "Java"
+monaco = "java"
+extension = "java"
+main_file = "Main.java"
+image = "eclipse-temurin:21-jdk"
+compile = ["javac", "-encoding", "UTF-8", "-d", ".", "{sources}"]
+run = ["java", "-Xss64m", "-XX:+UseSerialGC", "{stem}"]
+
+[[language]]
+id = "python"
+name = "Python"
+monaco = "python"
+extension = "py"
+main_file = "main.py"
+image = "python:3.13-slim"
+run = ["python3", "-u", "{main}"]
+
+[[language]]
+id = "rust"
+name = "Rust"
+monaco = "rust"
+extension = "rs"
+main_file = "main.rs"
+image = "rust:1-slim"
+compile = ["rustc", "--edition", "2024", "-O", "-o", "main", "{main}"]
+run = ["./main"]
+
+[[language]]
+id = "go"
+name = "Go"
+monaco = "go"
+extension = "go"
+main_file = "main.go"
+image = "golang:1.24"
+compile = ["go", "build", "-o", "main", "{sources}"]
+run = ["./main"]
+
+[[language]]
+id = "javascript"
+name = "JavaScript"
+monaco = "javascript"
+extension = "js"
+main_file = "main.js"
+image = "node:22-slim"
+run = ["node", "{main}"]
+
+[[language]]
+id = "typescript"
+name = "TypeScript"
+monaco = "typescript"
+extension = "ts"
+main_file = "main.ts"
+image = "node:22-slim"
+run = ["node", "--experimental-strip-types", "{main}"]
+
+[[language]]
+id = "kotlin"
+name = "Kotlin"
+monaco = "kotlin"
+extension = "kt"
+main_file = "Main.kt"
+image = "deskcheck/runner-kotlin"
+compile = ["kotlinc", "{sources}", "-include-runtime", "-d", "main.jar"]
+run = ["java", "-jar", "main.jar"]

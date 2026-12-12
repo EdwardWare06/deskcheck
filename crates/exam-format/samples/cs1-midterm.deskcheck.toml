@@ -1,0 +1,221 @@
+format_version = 1
+title = "Practice Midterm"
+course = "CSC 132 · Data Structures"
+duration_minutes = 50
+instructions = """
+Answer every question. Your work is saved as you go.
+
+- Code questions can be run against the example input as many times as you like.
+- Hidden tests are run after you submit.
+- Raise your hand if something on the exam looks wrong.
+"""
+
+[settings]
+shuffle_questions = false
+
+[settings.editor]
+auto_close_brackets = true
+auto_indent = true
+word_suggestions = false
+
+[settings.integrity]
+grace_ms = 2000
+flag_after_ms = 10000
+
+# ---------------------------------------------------------------------------
+
+[[questions]]
+id = "complexity"
+type = "multiple_choice"
+title = "Binary search"
+points = 2
+shuffle = true
+prompt = """
+What is the worst-case running time of binary search on a sorted array of `n` elements?
+"""
+options = [
+  { text = "O(1)" },
+  { text = "O(log n)", correct = true },
+  { text = "O(n)" },
+  { text = "O(n log n)" },
+]
+
+[[questions]]
+id = "stable-sorts"
+type = "multiple_choice"
+title = "Stable sorting"
+points = 3
+multiple = true
+scoring = "partial"
+prompt = "Which of these sorting algorithms are **stable** in their standard form? Select all that apply."
+options = [
+  { text = "Merge sort", correct = true },
+  { text = "Quicksort" },
+  { text = "Insertion sort", correct = true },
+  { text = "Heapsort" },
+]
+
+[[questions]]
+id = "array-decay"
+type = "true_false"
+points = 1
+prompt = """
+In C++, `sizeof(arr)` inside the function below returns the size of the whole array.
+
+```cpp
+void print(int arr[]) {
+    std::cout << sizeof(arr) << "\\n";
+}
+```
+"""
+answer = false
+
+[[questions]]
+id = "trace-output"
+type = "short_answer"
+title = "Trace the output"
+points = 2
+prompt = """
+What does this program print?
+
+```python
+def f(n):
+    if n <= 1:
+        return n
+    return f(n - 1) + f(n - 2)
+
+print(f(7))
+```
+"""
+accept_number = { value = 13 }
+
+[[questions]]
+id = "explain-hash"
+type = "long_answer"
+title = "Hash tables"
+points = 4
+min_words = 40
+max_words = 250
+prompt = """
+Explain what a **collision** is in a hash table and describe one strategy for
+resolving collisions. Include the effect your strategy has on lookup time when
+the table becomes very full.
+"""
+
+[[questions]]
+id = "sum-list"
+type = "code"
+title = "Sum of a list"
+points = 5
+language = "cpp"
+prompt = """
+Read an integer `n`, followed by `n` integers, from standard input. Print their sum.
+
+The sum always fits in a `long long`.
+"""
+stdin = "3\n4 5 6\n"
+time_limit_ms = 1000
+
+[[questions.files]]
+name = "main.cpp"
+content = """
+#include <iostream>
+
+int main() {
+    int n;
+    std::cin >> n;
+
+    // Your code here
+
+    return 0;
+}
+"""
+
+[[questions.tests]]
+name = "Example"
+stdin = "3\n4 5 6\n"
+expected = "15\n"
+
+[[questions.tests]]
+name = "Negative numbers"
+stdin = "4\n-1 -2 3 10\n"
+expected = "10\n"
+hidden = true
+
+[[questions.tests]]
+name = "Large values"
+stdin = "2\n2000000000 2000000000\n"
+expected = "4000000000\n"
+hidden = true
+weight = 2
+
+[[questions]]
+id = "reverse-linked-list"
+type = "code"
+title = "Reverse a linked list"
+points = 8
+language = "java"
+prompt = """
+Complete `reverse` so that it reverses the singly linked list in place and
+returns the new head. `Main` reads a list from input, calls your method, and
+prints the result. Do not change `Main.java`.
+"""
+
+[[questions.files]]
+name = "ListReverser.java"
+content = """
+public class ListReverser {
+    public static Node reverse(Node head) {
+        // Your code here
+        return head;
+    }
+}
+"""
+
+[[questions.files]]
+name = "Main.java"
+readonly = true
+content = """
+import java.util.Scanner;
+
+class Node {
+    int value;
+    Node next;
+    Node(int value) { this.value = value; }
+}
+
+public class Main {
+    public static void main(String[] args) {
+        Scanner in = new Scanner(System.in);
+        int n = in.nextInt();
+        Node head = null, tail = null;
+        for (int i = 0; i < n; i++) {
+            Node node = new Node(in.nextInt());
+            if (head == null) head = node; else tail.next = node;
+            tail = node;
+        }
+        StringBuilder out = new StringBuilder();
+        for (Node cur = ListReverser.reverse(head); cur != null; cur = cur.next) {
+            out.append(cur.value).append(cur.next != null ? " " : "");
+        }
+        System.out.println(out);
+    }
+}
+"""
+
+[[questions.tests]]
+name = "Example"
+stdin = "4\n1 2 3 4\n"
+expected = "4 3 2 1\n"
+
+[[questions.tests]]
+name = "Single element"
+stdin = "1\n7\n"
+expected = "7\n"
+hidden = true
+
+[[questions.tests]]
+name = "Empty list"
+stdin = "0\n"
+expected = "\n"
+hidden = true

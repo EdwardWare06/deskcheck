@@ -1,0 +1,59 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build output
+# Rust builds, including the separate target/check, target/check-mac and
+# target/dist dirs, and the console host's target/dev-session.
+/target/
+apps/*/src-tauri/target/
+# Vite output (apps/desktop/dist and any package dist)
+dist/
+*.tsbuildinfo
+.vite/
+
+# Tauri regenerates gen/schemas from the config and capabilities on every
+# build. (gen/android and gen/apple would come from `tauri android/ios init`.)
+apps/*/src-tauri/gen/
+
+# Local data written during development
+*.deskcheck-db
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.db-wal
+*.db-shm
+
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.cer
+*.mobileprovision
+*.provisionprofile
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Editors and tools
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+*~
+.claude/settings.local.json
+
+# OS
+.DS_Store
+._*
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/

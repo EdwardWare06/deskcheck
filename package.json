@@ -1,0 +1,18 @@
+{
+  "name": "deskcheck",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.21.0",
+  "scripts": {
+    "bindings": "node scripts/gen-bindings.mjs",
+    "typecheck": "pnpm -r --parallel run typecheck",
+    "test": "cargo test --workspace && pnpm -r run test",
+    "dev": "pnpm --filter @deskcheck/desktop tauri dev",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "prettier": "^3.10.2",
+    "typescript": "^7.0.2"
+  }
+}

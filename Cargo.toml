@@ -1,0 +1,43 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/exam-format",
+    "crates/protocol",
+    "crates/integrity",
+    "crates/lockdown",
+    "crates/host",
+    "crates/runner",
+    "apps/desktop/src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+deskcheck-exam-format = { path = "crates/exam-format" }
+deskcheck-protocol = { path = "crates/protocol" }
+deskcheck-integrity = { path = "crates/integrity" }
+deskcheck-lockdown = { path = "crates/lockdown" }
+deskcheck-host = { path = "crates/host" }
+deskcheck-runner = { path = "crates/runner" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1"
+thiserror = "2"
+regex = "1"
+ts-rs = { version = "12", features = ["serde-compat"] }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

@@ -1,0 +1,86 @@
+# Deskcheck
+
+A locked-down exam environment for programming courses. Students take exams in an editor that works like VS Code, on their own laptops, with the rest of the computer locked. Instructors host from their own computer: no server or accounts needed.
+
+> Status: one app for both roles. Students can join live exams and practice; instructors can write exams, preview them, host them, proctor them, grade them and export results. Code answers can be run against their tests while grading (Docker). Next: letting students run code during the exam, and the relay for networks that block local traffic.
+
+## What's here
+
+| Path | What it is |
+|---|---|
+| `apps/desktop` | The Deskcheck app (Tauri). On first launch it asks whether you're taking an exam or teaching. |
+| `apps/desktop/src/student` | Student mode: join with a code, pre-flight checks, lockdown, the exam, and a practice mode that needs no host. |
+| `apps/desktop/src/instructor` | Instructor mode: the exam library and editor (forms, or the raw file), preview as a student, hosting with a live dashboard, per-student details and actions, results and CSV export. Its Rust side is `src-tauri/src/instructor`. |
+| `crates/exam-format` | Exam files (`*.deskcheck.toml`): parsing with precise errors, validation, the student view (answers removed, options shuffled per student), and auto-grading. |
+| `crates/protocol` | Messages between student and host. TypeScript types are generated from these. |
+| `crates/host` | The exam host: a session state machine, a WebSocket server, LAN discovery and SQLite persistence. Embedded in instructor mode; also runnable from a terminal. |
+| `crates/integrity` | Decides how much a focus loss or other event matters. Nothing is penalized automatically; this decides what the proctor sees and how prominently. |
+| `crates/runner` | Compiles a code answer and runs it against the question's tests in Docker: no network, read-only system, no privileges, memory/process/time limits. Images are official multi-arch ones (`languages.toml`). |
+| `crates/lockdown` | OS lockdown and monitoring for macOS and Windows. Linux is still a stub. |
+| `packages/exam-ui` | The exam interface (React + Monaco), shared by student mode and the instructor's preview. |
+| `packages/ui` | Design tokens and basic components. |
+
+## Requirements
+
+- Rust (stable) and Node 22+ with pnpm (`corepack enable`)
+- Windows: WebView2 (included in Windows 11). macOS: Xcode command line tools.
+
+```sh
+pnpm install
+```
+
+## Trying it
+
+```sh
+pnpm dev
+```
+
+The first screen asks for a role. Students switch from the settings menu at the top right; instructors from the bottom of the sidebar.
+
+**Practice (student).** Choose **I'm taking an exam**, then **Practice exam**. No host needed.
+
+**Write and host an exam (instructor).** Choose **I'm teaching**. A sample exam is already in the library.
+
+The sidebar has **Home** (what's live, recent exams and sessions, a getting-started checklist), **Exams** and **Sessions**. Exams, previews and past sessions open as tabs, so you can keep writing next week's exam while one is live. Only one exam can be live at a time; its tab is pinned first, and the status bar shows its clock and anyone who needs you. `Ctrl+W` closes a tab, `Ctrl+Tab` cycles, `Ctrl+N` starts a new exam.
+- **Edit** opens it in forms, with a **Source** tab for the file itself. Everything saves as you type, and problems are shown next to the question they're about.
+- **Preview** takes it as a student would, without locking your computer, then shows what your dashboard would have recorded.
+- **Host** opens a waiting room with a join code. **Present** shows the code and clock full screen for a projector.
+- **Sessions** keeps every hosted session: open one to see results and each student's answers, activity and messages, or export a CSV.
+- **Grade answers** (or a question's column in the results) grades one question across the class: written answers and code by hand, with partial credit and comments; automatic grades can be overridden. Grades are kept in `grades.json` in the session's folder and are included in the CSV. Closing a session submits anyone who hadn't, so every student has results.
+- **Run tests**, on a code answer, compiles it and runs the question's tests in Docker, then suggests points by test weight. It needs Docker Desktop running; each language's image downloads the first time.
+
+Students are told once, in the waiting room, that the computer is monitored during the exam. They aren't shown what was recorded; only the instructor sees the activity log.
+
+To be a student at the same time, run a second copy of the app on another computer on the same network, or use the console host below.
+
+Exams are stored as `*.deskcheck.toml` files in the app's data folder (`%APPDATA%\edu.deskcheck.app\exams` on Windows, `~/Library/Application Support/edu.deskcheck.app/exams` on macOS). Hosted sessions are in `sessions/` next to them. If the app quits during an exam, Home and Sessions offer to resume the session, and students reconnect with the same code. Deleted sessions move to `sessions/.trash`.
+
+**Console host.** For testing without the instructor UI:
+
+```sh
+cargo run -p deskcheck-host --example serve            # or: ... --example serve path/to/exam.deskcheck.toml
+```
+
+It prints a join code and this computer's addresses. In the host terminal, type `start`, `pause`, `resume`, `end`, `say <message>` or `status`. It keeps its session in `target/dev-session`; restart it with `--resume` to continue one.
+
+Development builds lock the computer during an exam, just like a real one. To work on the exam UI without that, set `DESKCHECK_DEV_NO_LOCK=1`. To run code without Docker while developing, set `DESKCHECK_DEV_LOCAL_RUNNER=1`: it uses the compilers installed on your computer, with no sandbox. Release builds ignore both variables.
+
+To install a release (for instructors trying it out), see [docs/INSTALL.md](docs/INSTALL.md).
+
+To build installers and publish a release, see [docs/RELEASING.md](docs/RELEASING.md).
+
+## Checks
+
+```sh
+cargo test --workspace     # Rust tests, including real-socket host/client tests
+pnpm typecheck
+pnpm format:check          # Prettier; `pnpm format` rewrites
+pnpm bindings              # regenerate TS types after changing Rust types in the protocol
+```
+
+## How a live exam works
+
+1. The instructor's computer hosts the session. Students find it by join code, either through mDNS on the local network or by typing the instructor's address. The relay for networks that block local traffic is coming next.
+2. Everything a student does is written to a journal on their own disk, and that journal is what gets sent to the host. The host acknowledges each entry. If the connection, the student's app or the instructor's app goes away, nothing is lost: the student keeps working, and the journal resyncs when both sides are back.
+3. The host's clock decides when time is up. A student can be given extra time, the whole class can be paused, and a proctor hold stops one student's clock.
+4. When a student submits, they get a receipt with a SHA-256 fingerprint of their answers. The instructor sees the same fingerprint.

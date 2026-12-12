@@ -1,0 +1,192 @@
+# Builds the installers and attaches them to a GitHub Release.
+#
+# Runs when a release is published (not on pushes or tags), or by hand from the
+# Actions tab for an existing release. See docs/RELEASING.md.
+#
+#   macOS:   one universal .dmg (Apple Silicon + Intel)
+#   Windows: .msi and NSIS setup .exe (x64)
+#
+# Nothing is code-signed yet. The macOS app is ad-hoc signed (tauri.conf.json:
+# bundle > macOS > signingIdentity "-"), so it opens via System Settings >
+# Privacy & Security > Open Anyway. The commented-out secrets below are where
+# real signing goes once there are certificates.
+
+name: Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag of an existing release to build and upload to (e.g. v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Typecheck and test
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: pnpm/action-setup@v6 # version comes from packageManager in package.json
+        with:
+          cache: true
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: check
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Tag matches the app version
+        run: |
+          conf=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
+          id=$(cargo pkgid -p deskcheck-app)
+          cargo_version=${id##*[@#]}
+          echo "tag=$TAG tauri.conf.json=$conf Cargo.toml=$cargo_version"
+          if [ "$TAG" != "v$conf" ] || [ "$conf" != "$cargo_version" ]; then
+            echo "::error::Release tag $TAG must be v<version>, and tauri.conf.json ($conf) must match Cargo.toml ($cargo_version). See docs/RELEASING.md."
+            exit 1
+          fi
+
+      - run: pnpm typecheck
+
+      - run: pnpm format:check
+
+      # The frontend build is quick; doing it here catches Vite errors before
+      # the slower bundle jobs start, and gives the Tauri crate its ../dist.
+      - run: pnpm --filter @deskcheck/desktop build
+
+      - run: cargo test --workspace
+
+  macos:
+    name: macOS (universal .dmg)
+    needs: check
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: pnpm/action-setup@v6
+        with:
+          cache: true
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-universal
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm --filter @deskcheck/desktop tauri build --target universal-apple-darwin --bundles dmg
+        env:
+          # --- Apple code signing and notarization (not set up yet) ---------
+          # Needs the Apple Developer Program ($99/yr) and a "Developer ID
+          # Application" certificate. Add these as repository secrets, then
+          # uncomment. Leave them commented out until then: an empty value
+          # counts as "set" and breaks the build. APPLE_SIGNING_IDENTITY
+          # overrides the ad-hoc "-" in tauri.conf.json.
+          #
+          # APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}                   # base64 of the exported .p12
+          # APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }} # password of that .p12
+          # APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}         # "Developer ID Application: Name (TEAMID)"
+          #
+          # Notarization (Apple ID method; an app-specific password, not the account password):
+          # APPLE_ID: ${{ secrets.APPLE_ID }}
+          # APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          # APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          #
+          # GitHub sets CI already; Tauri then skips the Finder window styling
+          # of the .dmg, which can't run on a headless runner.
+          CI: true
+
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l target/universal-apple-darwin/release/bundle/dmg/
+          gh release upload "$TAG" target/universal-apple-darwin/release/bundle/dmg/*.dmg --clobber --repo "$GITHUB_REPOSITORY"
+
+  windows:
+    name: Windows (.msi and setup .exe)
+    needs: check
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: pnpm/action-setup@v6
+        with:
+          cache: true
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-release
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm --filter @deskcheck/desktop tauri build --bundles msi,nsis
+        # --- Windows code signing (not set up yet) -------------------------
+        # Without it, SmartScreen shows "Windows protected your PC" (More info >
+        # Run anyway). With Azure Artifact Signing (formerly Trusted Signing):
+        # add a bundle > windows > signCommand to tauri.conf.json, e.g.
+        #   "signCommand": "trusted-signing-cli -e https://<region>.codesigning.azure.net -a <account> -c <profile> -d Deskcheck %1"
+        # install the tool here (cargo install trusted-signing-cli), and
+        # uncomment:
+        # env:
+        #   AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+        #   AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+        #   AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+        # For a .pfx certificate instead, see
+        # https://v2.tauri.app/distribute/sign/windows/
+
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l target/release/bundle/msi/ target/release/bundle/nsis/
+          gh release upload "$TAG" target/release/bundle/msi/*.msi target/release/bundle/nsis/*-setup.exe --clobber --repo "$GITHUB_REPOSITORY"

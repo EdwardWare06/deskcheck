@@ -1,0 +1,16 @@
+[package]
+name = "deskcheck-protocol"
+description = "Messages exchanged between the student client and the exam host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+deskcheck-exam-format.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+ts-rs.workspace = true
+
+[lints]
+workspace = true

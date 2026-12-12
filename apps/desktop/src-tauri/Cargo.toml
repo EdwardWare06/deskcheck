@@ -1,0 +1,42 @@
+[package]
+name = "deskcheck-app"
+description = "Deskcheck: locked-down programming exams. Students take them; instructors write and host them."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "deskcheck"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+deskcheck-exam-format.workspace = true
+deskcheck-host.workspace = true
+deskcheck-integrity.workspace = true
+deskcheck-lockdown.workspace = true
+deskcheck-protocol.workspace = true
+# `local` runs code unsandboxed; the app only uses it in debug builds.
+deskcheck-runner = { workspace = true, features = ["local"] }
+futures-util = "0.3"
+getrandom = "0.4"
+mdns-sd = "0.22"
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde.workspace = true
+serde_json.workspace = true
+ts-rs.workspace = true
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tokio = { version = "1", features = ["macros", "net", "time", "sync", "io-util", "rt"] }
+tokio-tungstenite = "0.30"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread"] }
+
+[lints]
+workspace = true

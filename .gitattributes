@@ -1,0 +1,7 @@
+# Keep LF in the working tree on every OS (matches .editorconfig and Prettier),
+# so Windows checkouts with core.autocrlf=true don't fail `pnpm format:check`.
+* text=auto eol=lf
+
+*.png binary
+*.ico binary
+*.icns binary

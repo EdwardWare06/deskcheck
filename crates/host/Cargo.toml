@@ -1,0 +1,33 @@
+[package]
+name = "deskcheck-host"
+description = "Exam host: session state, persistence and the student-facing server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+deskcheck-exam-format.workspace = true
+deskcheck-integrity.workspace = true
+deskcheck-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+ts-rs.workspace = true
+axum = { version = "0.8", features = ["ws"] }
+futures-util = "0.3"
+getrandom = "0.4"
+if-addrs = "0.15"
+mdns-sd = "0.22"
+rusqlite = { version = "0.44", features = ["bundled"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
+tracing = "0.1"
+
+[dev-dependencies]
+serde_json.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tempfile = "3"
+tokio = { version = "1", features = ["io-util"] }
+tokio-tungstenite = "0.30"
+
+[lints]
+workspace = true

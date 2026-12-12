@@ -1,0 +1,32 @@
+[package]
+name = "deskcheck-lockdown"
+description = "OS-level exam lockdown and integrity signals for Windows, macOS and Linux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+deskcheck-protocol.workspace = true
+deskcheck-integrity.workspace = true
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+
+
+[target.'cfg(windows)'.dependencies]
+tracing = "0.1"
+windows-sys = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_System_DataExchange",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = "0.3"
+
+[lints]
+workspace = true

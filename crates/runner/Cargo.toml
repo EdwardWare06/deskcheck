@@ -1,0 +1,26 @@
+[package]
+name = "deskcheck-runner"
+description = "Compiles and runs student code against a question's tests, in a sandbox"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+deskcheck-exam-format.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+ts-rs.workspace = true
+getrandom = "0.4"
+
+[dev-dependencies]
+tempfile = "3"
+# The local backend, for the end-to-end tests in tests/.
+deskcheck-runner = { path = ".", features = ["local"] }
+
+[features]
+# Runs code directly on this computer with no sandbox. For development and
+# tests only; never offered to instructors.
+local = []
+
+[lints]
+workspace = true
