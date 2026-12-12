@@ -14,6 +14,8 @@ import { instructorApi } from "../api";
 import { gradesChanged } from "../data";
 import { formatPoints, pointsLabel } from "../workspace";
 import { STATUS } from "./status";
+import { RunAllTests } from "./RunAllTests";
+import { reportKey, testReports } from "./testReports";
 
 /** The points that count for an entry right now, if any. */
 function currentPoints(e: GradingEntry): number | null {
@@ -42,6 +44,9 @@ export function GradeTab({
   const [sheet, setSheet] = useState<GradingSheet | null>(null);
   const [studentKey, setStudentKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Bumped when grades change outside the panel (all tests run, points applied). */
+  const [reloads, setReloads] = useState(0);
+  const shownQuestion = useRef<string | null>(null);
 
   const loadProgress = useCallback(
     () =>
@@ -72,7 +77,9 @@ export function GradeTab({
   useEffect(() => {
     if (!questionId) return;
     let stale = false;
-    setSheet(null);
+    // A reload of the same question keeps showing the old sheet meanwhile.
+    if (shownQuestion.current !== questionId) setSheet(null);
+    shownQuestion.current = questionId;
     instructorApi.gradingSheet(sessionId, questionId).then(
       (s) => {
         if (stale) return;
@@ -91,7 +98,7 @@ export function GradeTab({
     return () => {
       stale = true;
     };
-  }, [sessionId, questionId]);
+  }, [sessionId, questionId, reloads]);
 
   const save = async (entry: GradingEntry, points: number | null, comment: string, advance: boolean) => {
     if (!sheet) return;
@@ -186,6 +193,17 @@ export function GradeTab({
       ) : (
         <div className="grade__main">
           <QuestionHeader question={sheet.question} number={sheet.number} />
+          {sheet.question.type === "code" && sheet.question.tests.length > 0 && (
+            <RunAllTests
+              sessionId={sessionId}
+              questionId={sheet.question.id}
+              entries={sheet.entries}
+              onGraded={() => {
+                setReloads((n) => n + 1);
+                void loadProgress();
+              }}
+            />
+          )}
           <div className="grade__body">
             <ul className="grade__students" aria-label="Students">
               {sheet.entries.map((e) => {
@@ -211,7 +229,7 @@ export function GradeTab({
             </ul>
             {entry && (
               <GradePanel
-                key={`${sheet.question.id}:${entry.key}`}
+                key={`${sheet.question.id}:${entry.key}:${reloads}`}
                 sessionId={sessionId}
                 question={sheet.question}
                 entry={entry}
@@ -538,8 +556,6 @@ function CodeFile({ name, content, language }: { name: string; content: string; 
   );
 }
 
-/** Reports from this session of the app, so moving between students keeps them. */
-const reports = new Map<string, TestReport>();
 let runnerProblem: Promise<string | null> | null = null;
 
 function TestRunner({
@@ -553,8 +569,8 @@ function TestRunner({
   questionId: string;
   onUse(points: number): void;
 }) {
-  const cacheKey = `${sessionId}:${studentKey}:${questionId}`;
-  const [report, setReport] = useState<TestReport | null>(reports.get(cacheKey) ?? null);
+  const cacheKey = reportKey(sessionId, studentKey, questionId);
+  const [report, setReport] = useState<TestReport | null>(testReports.get(cacheKey) ?? null);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -573,7 +589,7 @@ function TestRunner({
     setError(null);
     try {
       const r = await instructorApi.gradingRunTests(sessionId, studentKey, questionId);
-      reports.set(cacheKey, r);
+      testReports.set(cacheKey, r);
       setReport(r);
     } catch (e) {
       setError(String(e));

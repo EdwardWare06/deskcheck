@@ -231,6 +231,7 @@ pub fn library_create<R: Runtime>(app: AppHandle<R>, title: String) -> Result<St
         instructions: None,
         duration_minutes: 50,
         settings: ExamSettings::default(),
+        pools: Vec::new(),
         questions: Vec::new(),
     };
     write_atomic(&dir.join(format!("{id}{EXTENSION}")), &to_toml(&exam))?;

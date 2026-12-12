@@ -313,6 +313,7 @@ function Checklist() {
 function ComputerCard() {
   const env = useResource(environmentResource);
   const addr = env.data?.lan_addresses[0];
+  const relayHost = env.data?.relay ? relayLabel(env.data.relay) : null;
   return (
     <section className="dk-card">
       <div className="dk-card__head">
@@ -344,11 +345,22 @@ function ComputerCard() {
             {env.data ? (env.data.port_available ? "Free" : "In use; another port will be used") : "…"}
           </span>
         </li>
+        <li className="facts__item">
+          <Icon name="globe" />
+          <span className="facts__label">Relay</span>
+          <span className="facts__value">{env.data ? (relayHost ?? "Not set up") : "…"}</span>
+        </li>
       </ul>
       <p className="dk-card__body muted small ihome__computer-note">
-        Students on the same Wi-Fi find this computer automatically when they enter the join code. Campus networks that
-        separate devices may need the address above.
+        {relayHost
+          ? "Students on the same Wi-Fi connect to this computer directly. Anyone else, including on campus networks that separate devices, connects through the relay with the same join code."
+          : "Students on the same Wi-Fi find this computer automatically when they enter the join code. Campus networks that separate devices may need the address above."}
       </p>
     </section>
   );
+}
+
+/** A relay address without its scheme, as people say it. */
+function relayLabel(address: string): string {
+  return address.replace(/^[a-z]+:\/\//i, "").replace(/\/+$/, "");
 }

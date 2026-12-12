@@ -18,6 +18,7 @@ deskcheck-host.workspace = true
 deskcheck-integrity.workspace = true
 deskcheck-lockdown.workspace = true
 deskcheck-protocol.workspace = true
+deskcheck-relay = { workspace = true, features = ["client"] }
 # `local` runs code unsandboxed; the app only uses it in debug builds.
 deskcheck-runner = { workspace = true, features = ["local"] }
 futures-util = "0.3"
@@ -29,12 +30,16 @@ serde_json.workspace = true
 ts-rs.workspace = true
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
+tauri-plugin-process = "2"
+tauri-plugin-updater = "2"
 tokio = { version = "1", features = ["macros", "net", "time", "sync", "io-util", "rt"] }
 tokio-tungstenite = "0.30"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]
+axum = "0.8"
+deskcheck-relay = { workspace = true, features = ["client", "server"] }
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread"] }
 

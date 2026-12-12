@@ -209,3 +209,157 @@ prompt = "?"
     assert!(!draft.complete, "saving this exam would drop the unreadable question");
     assert!(draft.exam.questions.is_empty());
 }
+
+// ---------------------------------------------------------------------------
+// Question pools
+// ---------------------------------------------------------------------------
+
+/// Two ordinary questions around a pool of three, of which students get two.
+const POOLED: &str = r#"
+title = "Pooled"
+duration_minutes = 30
+
+[pools.tracing]
+pick = 2
+
+[[questions]]
+id = "intro"
+type = "true_false"
+points = 1
+prompt = "Warm-up"
+answer = true
+
+[[questions]]
+id = "trace-a"
+type = "short_answer"
+pool = "tracing"
+points = 3
+prompt = "Trace A"
+accept = ["1"]
+
+[[questions]]
+id = "trace-b"
+type = "short_answer"
+pool = "tracing"
+points = 3
+prompt = "Trace B"
+accept = ["2"]
+
+[[questions]]
+id = "trace-c"
+type = "short_answer"
+pool = "tracing"
+points = 3
+prompt = "Trace C"
+accept = ["3"]
+
+[[questions]]
+id = "outro"
+type = "true_false"
+points = 1
+prompt = "Last one"
+answer = false
+"#;
+
+fn warnings(src: &str) -> Vec<String> {
+    parse_ok(src).warnings.iter().map(|d| d.to_string()).collect()
+}
+
+#[test]
+fn pools_parse_and_round_trip() {
+    let exam = parse_ok(POOLED).exam;
+    assert_eq!(exam.pools, [QuestionPool { id: "tracing".into(), pick: 2 }]);
+    assert_eq!(exam.question("trace-b").unwrap().pool.as_deref(), Some("tracing"));
+    assert_eq!(exam.question("intro").unwrap().pool, None);
+    assert_eq!(exam.questions_per_student(), 4);
+    assert_eq!(exam.total_points(), 8.0);
+
+    let written = to_toml(&exam);
+    assert!(written.contains("[pools.tracing]"), "{written}");
+    assert_eq!(parse_ok(&written).exam, exam, "{written}");
+
+    let json = serde_json::to_string(&exam).unwrap();
+    assert_eq!(serde_json::from_str::<Exam>(&json).unwrap(), exam);
+}
+
+#[test]
+fn exams_without_pools_are_written_without_them() {
+    let written = to_toml(&parse_ok(SAMPLE_EXAM).exam);
+    assert!(!written.contains("pool"), "{written}");
+}
+
+#[test]
+fn exams_stored_before_pools_existed_still_deserialize() {
+    // Sessions keep their exam as JSON; ones hosted by older versions have no pool fields.
+    let mut json: serde_json::Value = serde_json::to_value(parse_ok(SAMPLE_EXAM).exam).unwrap();
+    json.as_object_mut().unwrap().remove("pools");
+    let exam: Exam = serde_json::from_value(json).unwrap();
+    assert!(exam.pools.is_empty());
+    assert_eq!(exam.total_points(), 25.0);
+}
+
+#[test]
+fn student_view_leaves_out_unpicked_questions() {
+    let exam = parse_ok(POOLED).exam;
+    for seed in 0..20 {
+        let view = student_view(&exam, seed);
+        let ids: Vec<&str> = view.questions.iter().map(|q| q.id.as_str()).collect();
+        assert_eq!(ids.len(), 4, "{ids:?}");
+        assert_eq!(ids.iter().filter(|id| id.starts_with("trace-")).count(), 2, "{ids:?}");
+        assert_eq!(view.total_points, 8.0);
+        assert_eq!(view, student_view(&exam, seed), "the same seed gives the same exam");
+
+        let json = serde_json::to_string(&view).unwrap();
+        let unpicked = exam.questions.iter().find(|q| !ids.contains(&q.id.as_str())).unwrap();
+        assert!(!json.contains(&unpicked.prompt), "an unpicked question was sent: {}", unpicked.id);
+    }
+}
+
+#[test]
+fn student_view_is_unchanged_for_exams_without_pools() {
+    // A session hosted before pools existed must give a resumed student the same exam.
+    let exam = parse_ok(SAMPLE_EXAM).exam;
+    let view = student_view(&exam, 77);
+    assert_eq!(view.questions.len(), exam.questions.len());
+    assert_eq!(view.total_points, exam.total_points());
+}
+
+#[test]
+fn a_pool_that_picks_more_than_it_has_is_rejected() {
+    let errs = errors(&POOLED.replace("pick = 2", "pick = 4")).join("\n");
+    assert!(errs.contains("pools.tracing: picks 4 questions, but the pool has only 3"), "{errs}");
+}
+
+#[test]
+fn a_pool_that_picks_nothing_is_rejected() {
+    let errs = errors(&POOLED.replace("pick = 2", "pick = 0")).join("\n");
+    assert!(errs.contains("pools.tracing: pick must be at least 1"), "{errs}");
+}
+
+#[test]
+fn an_undefined_pool_is_rejected_at_the_question() {
+    let typo = POOLED.replace("pool = \"tracing\"\npoints = 3\nprompt = \"Trace C\"", "pool = \"tracng\"\npoints = 3\nprompt = \"Trace C\"");
+    let errs = errors(&typo).join("\n");
+    assert!(errs.contains("questions[3] (\"trace-c\"): pool `tracng` is not defined"), "{errs}");
+}
+
+#[test]
+fn an_empty_pool_is_rejected() {
+    let src = format!("{HEADER}[pools.unused]\npick = 1\n[[questions]]\ntype = \"true_false\"\nprompt = \"?\"\nanswer = true\n");
+    let errs = errors(&src).join("\n");
+    assert!(errs.contains("pools.unused: no question is in this pool"), "{errs}");
+}
+
+#[test]
+fn a_misspelled_pool_key_is_an_error() {
+    let err = parse_exam(&POOLED.replace("pick = 2", "pikc = 2")).unwrap_err().to_string();
+    assert!(err.contains("pikc"), "{err}");
+}
+
+#[test]
+fn unequal_points_in_a_pool_are_a_warning() {
+    let src = POOLED.replacen("points = 3\nprompt = \"Trace B\"", "points = 5\nprompt = \"Trace B\"", 1);
+    let warns = warnings(&src).join("\n");
+    assert!(warns.contains("pools.tracing: the questions in this pool are worth different points (3, 5)"), "{warns}");
+    assert!(warnings(POOLED).is_empty());
+}

@@ -2,8 +2,12 @@
 import type { QuestionSummary } from "./QuestionSummary";
 import type { StudentResult } from "./StudentResult";
 
-export type ResultsTable = { exam_title: string, questions: Array<QuestionSummary>, total_points: number, 
+export type ResultsTable = { exam_title: string, questions: Array<QuestionSummary>, 
 /**
- * Points available from automatically graded questions.
+ * What a student's exam is worth; see [`Exam::total_points`].
+ */
+total_points: number, 
+/**
+ * The most a student can earn from automatically graded questions.
  */
 auto_points: number, students: Array<StudentResult>, };

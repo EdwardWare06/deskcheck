@@ -44,6 +44,8 @@ pub enum Input {
     Command { cmd: Command, reply: oneshot::Sender<Result<(), String>> },
     Snapshot { reply: oneshot::Sender<SessionSnapshot> },
     Detail { key: String, reply: oneshot::Sender<Option<StudentDetail>> },
+    /// How one student wrote one answer; see [`crate::replay`].
+    Replay { key: String, question_id: String, file: String, reply: oneshot::Sender<Option<EditReplay>> },
     /// The instructor closed the session for good; see [`Session::close`].
     Close { reply: oneshot::Sender<Result<(), String>> },
     Shutdown,
@@ -113,6 +115,9 @@ pub(crate) struct StudentRecord {
 
 struct Student {
     rec: StudentRecord,
+    /// The questions this student was given, in exam order. Derived from
+    /// `rec.seed`, so it is the same after a restart.
+    questions: Vec<String>,
     answers: BTreeMap<String, Answer>,
     current_question: Option<String>,
     conn: Option<ConnId>,
@@ -158,6 +163,11 @@ fn id_key(student_id: &str) -> String {
     student_id.trim().to_lowercase()
 }
 
+/// The ids of the questions a student with this seed is given.
+fn assigned_questions(exam: &Exam, seed: u64) -> Vec<String> {
+    exam.questions_for(seed).into_iter().map(|q| q.id.clone()).collect()
+}
+
 impl Session {
     /// A new session for `exam`.
     pub fn create(exam: Exam, meta: SessionMeta, store: Store, events: broadcast::Sender<HostEvent>) -> Result<Self, StoreError> {
@@ -191,11 +201,13 @@ impl Session {
         let roster = store.get_meta("roster")?;
         let mut students = HashMap::new();
         for rec in store.students::<StudentRecord>()? {
+            let questions = assigned_questions(&exam, rec.seed);
             let mut answers = BTreeMap::new();
             let mut current_question = None;
             for e in store.journal(&rec.key)? {
                 match e.body {
-                    JournalBody::Answer { question_id, answer } => {
+                    // As when it arrived: only questions this student was given count.
+                    JournalBody::Answer { question_id, answer } if questions.contains(&question_id) => {
                         answers.insert(question_id, answer);
                     }
                     JournalBody::Navigate { question_id } => current_question = Some(question_id),
@@ -204,7 +216,16 @@ impl Session {
             }
             students.insert(
                 rec.key.clone(),
-                Student { rec, answers, current_question, conn: None, disconnected_at: None, view: None, submit_through: None },
+                Student {
+                    rec,
+                    questions,
+                    answers,
+                    current_question,
+                    conn: None,
+                    disconnected_at: None,
+                    view: None,
+                    submit_through: None,
+                },
             );
         }
         Ok(Self { exam, meta, roster, store, timing, students, conns: HashMap::new(), events, runs: None })
@@ -268,6 +289,9 @@ impl Session {
             }
             Input::Detail { key, reply } => {
                 let _ = reply.send(self.detail(&key, now));
+            }
+            Input::Replay { key, question_id, file, reply } => {
+                let _ = reply.send(self.replay(&key, &question_id, &file));
             }
             Input::Shutdown => return false,
         }
@@ -473,6 +497,9 @@ impl Session {
         if !matches!(self.student_phase(s, now), Phase::Running { .. }) {
             return unavailable("Run works while the exam is running.");
         }
+        if !s.questions.iter().any(|q| q == question_id) {
+            return unavailable("That question isn't on your exam.");
+        }
         let Some(QuestionKind::Code(question)) = self.exam.questions.iter().find(|q| q.id == question_id).map(|q| &q.kind)
         else {
             return unavailable("That isn't a code question.");
@@ -578,10 +605,11 @@ impl Session {
 
         let key = random_hex(6);
         let token = random_hex(24);
+        let seed = seed_from(&token);
         let rec = StudentRecord {
             key: key.clone(),
             identity: StudentIdentity { name, student_id },
-            seed: seed_from(&token),
+            seed,
             token,
             joined_at: now,
             platform: None,
@@ -600,6 +628,7 @@ impl Session {
             key.clone(),
             Student {
                 rec,
+                questions: assigned_questions(&self.exam, seed),
                 answers: BTreeMap::new(),
                 current_question: None,
                 conn: None,
@@ -673,7 +702,7 @@ impl Session {
             instructions: self.exam.instructions.clone(),
             instructor: self.meta.instructor.clone(),
             duration_minutes: self.exam.duration_minutes,
-            question_count: self.exam.questions.len() as u32,
+            question_count: self.exam.questions_per_student() as u32,
             blocked_apps: self.exam.settings.integrity.blocked_apps.clone(),
         }
     }
@@ -722,7 +751,9 @@ impl Session {
             for e in fresh {
                 match e.body {
                     JournalBody::Answer { question_id, answer } if accepting => {
-                        if self.exam.question(&question_id).is_some() {
+                        // Only questions this student was given; anything else
+                        // is kept in the journal but never graded.
+                        if s.questions.contains(&question_id) {
                             s.answers.insert(question_id, answer);
                         }
                     }
@@ -774,8 +805,8 @@ impl Session {
     }
 
     fn finalize(&mut self, key: &str, now: u64) -> Result<(), StoreError> {
-        let total = self.exam.questions.len() as u32;
         let Some(s) = self.students.get_mut(key) else { return Ok(()) };
+        let total = s.questions.len() as u32;
         if s.rec.receipt.is_some() {
             let receipt = s.rec.receipt.clone().expect("checked");
             self.send_to_student(key, HostMessage::Submitted { receipt });
@@ -1013,6 +1044,7 @@ impl Session {
                     points: q.points,
                 })
                 .collect(),
+            questions_per_student: self.exam.questions_per_student() as u32,
             students: students.into_iter().map(|s| self.summary(s, now)).collect(),
             lan_addresses: self.meta.lan_addresses.clone(),
             port: self.meta.port,
@@ -1027,6 +1059,7 @@ impl Session {
         let s = self.students.get(key)?;
         Some(StudentDetail {
             summary: self.summary(s, now),
+            questions: s.questions.clone(),
             answers: s
                 .answers
                 .iter()
@@ -1035,6 +1068,25 @@ impl Session {
             timeline: self.store.timeline(key).unwrap_or_default(),
             messages: self.store.messages(Some(key)).unwrap_or_default(),
         })
+    }
+
+    /// How student `key` wrote their answer to `question_id` (`file` is the
+    /// code file, or empty for a written answer). `None` when there's no such
+    /// student, they weren't given the question, or it has no typed answer.
+    pub fn replay(&self, key: &str, question_id: &str, file: &str) -> Option<EditReplay> {
+        let s = self.students.get(key)?;
+        if !s.questions.iter().any(|q| q == question_id) {
+            return None;
+        }
+        let question = self.exam.question(question_id)?;
+        let journal = match self.store.journal(key) {
+            Ok(journal) => journal,
+            Err(e) => {
+                tracing::error!(error = %e, "couldn't read a student's journal");
+                return None;
+            }
+        };
+        crate::replay::build(question, file, &journal, &self.exam.settings.integrity)
     }
 
     fn persist_student(&self, key: &str) -> Result<(), StoreError> {

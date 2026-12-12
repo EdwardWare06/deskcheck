@@ -1,0 +1,12 @@
+.relay-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  color: var(--dk-text-muted);
+}
+
+.relay-line .dk-dot {
+  flex: none;
+  transform: translateY(-1px);
+}

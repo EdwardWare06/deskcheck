@@ -84,6 +84,80 @@ export function examDiagnostics(all: ReadonlyArray<Diagnostic>): Diagnostic[] {
   return all.filter((d) => diagnosticQuestion(d) === null);
 }
 
+/** The pool a diagnostic is about, from paths like `pools.recursion`. */
+export function diagnosticPool(d: Diagnostic): string | null {
+  return d.path.startsWith("pools.") ? d.path.slice("pools.".length) : null;
+}
+
+export function poolDiagnostics(all: ReadonlyArray<Diagnostic>, pool: string | undefined): Diagnostic[] {
+  return pool === undefined ? [] : all.filter((d) => diagnosticPool(d) === pool);
+}
+
+// ---------------------------------------------------------------------------
+// Question pools. The form keeps `exam.pools` in step with the questions: a
+// pool exists while a question is in it. (The file can say more; the Source
+// tab edits it directly.)
+// ---------------------------------------------------------------------------
+
+/**
+ * Replace question `index`, creating its pool if it names a new one and
+ * dropping the pool it left if nothing else is in it. A pool renamed by
+ * typing keeps its `pick`.
+ */
+export function replaceQuestion(exam: Exam, index: number, q: Question): Exam {
+  const left = exam.questions[index]?.pool;
+  const questions = exam.questions.map((x, i) => (i === index ? q : x));
+  let pools = exam.pools;
+  const leftEmpty = left !== undefined && left !== q.pool && !questions.some((x) => x.pool === left);
+  if (q.pool !== undefined && !pools.some((p) => p.id === q.pool)) {
+    const pick = (leftEmpty && pools.find((p) => p.id === left)?.pick) || 1;
+    pools = [...pools, { id: q.pool, pick }];
+  }
+  if (leftEmpty) pools = pools.filter((p) => p.id !== left);
+  return { ...exam, questions, pools };
+}
+
+/** Remove question `index`, and its pool if it was the last one in it. */
+export function removeQuestion(exam: Exam, index: number): Exam {
+  const left = exam.questions[index]?.pool;
+  const questions = exam.questions.filter((_, i) => i !== index);
+  const pools =
+    left !== undefined && !questions.some((q) => q.pool === left)
+      ? exam.pools.filter((p) => p.id !== left)
+      : exam.pools;
+  return { ...exam, questions, pools };
+}
+
+export function setPoolPick(exam: Exam, pool: string, pick: number): Exam {
+  return { ...exam, pools: exam.pools.map((p) => (p.id === pool ? { ...p, pick } : p)) };
+}
+
+/** Whether a question is given to only some students (its pool exists). */
+function isPooled(exam: Exam, q: Question): boolean {
+  return q.pool !== undefined && exam.pools.some((p) => p.id === q.pool);
+}
+
+/** How many questions each student gets. Mirrors `Exam::questions_per_student` in Rust. */
+export function questionsPerStudent(exam: Exam): number {
+  const unpooled = exam.questions.filter((q) => !isPooled(exam, q)).length;
+  return exam.pools.reduce(
+    (n, p) => n + Math.min(p.pick, exam.questions.filter((q) => q.pool === p.id).length),
+    unpooled,
+  );
+}
+
+/**
+ * The points a student's exam is worth; each pool counts at its highest
+ * value if its questions differ. Mirrors `Exam::total_points` in Rust.
+ */
+export function studentPoints(exam: Exam): number {
+  const unpooled = exam.questions.filter((q) => !isPooled(exam, q)).reduce((n, q) => n + q.points, 0);
+  return exam.pools.reduce((n, p) => {
+    const points = exam.questions.filter((q) => q.pool === p.id).map((q) => q.points);
+    return n + Math.max(0, ...points) * Math.min(p.pick, points.length);
+  }, unpooled);
+}
+
 /**
  * Validation messages are written for people editing the TOML file by hand.
  * In the form, say the same thing in the form's words.
@@ -95,7 +169,14 @@ export function formMessage(d: Diagnostic): string {
     .replace("accept_number needs", "a number answer needs")
     .replace("time_limit_ms must be", "the time limit (ms) must be")
     .replace("memory_limit_mb must be", "the memory limit (MB) must be")
-    .replace("min_words is larger than max_words", "the minimum word count is larger than the maximum");
+    .replace("min_words is larger than max_words", "the minimum word count is larger than the maximum")
+    .replace(/^picks (\d+ questions?),/, "each student is to get $1,")
+    .replace("pick must be at least 1", "each student must get at least one question from the pool")
+    .replace(/; add `pool = "[^"]*"` to its questions$/, "");
+}
+
+export function capitalize(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 export function blankToUndefined(s: string): string | undefined {

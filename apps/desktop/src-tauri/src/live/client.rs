@@ -6,7 +6,7 @@
 //! hasn't acknowledged.
 
 use std::collections::{BTreeMap, HashMap};
-use std::future::{Future, pending};
+use std::future::{Future, pending, ready};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,8 +16,8 @@ use deskcheck_protocol::{
     ClientMessage, HostMessage, IntegrityEvent, JournalBody, PROTOCOL_VERSION, Phase, Receipt, RejectReason, RunResult,
     STUDENT_WS_PATH, SavedAnswer, StudentIdentity, decode, encode, normalize_join_code,
 };
-use futures_util::stream::{SplitSink, SplitStream};
-use futures_util::{SinkExt, StreamExt};
+use deskcheck_relay::client::{LinkError, TextSink};
+use futures_util::{SinkExt, Stream, StreamExt};
 use serde::Serialize;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, sleep_until, timeout};
@@ -29,8 +29,28 @@ use super::journal::{LocalJournal, SavedSession};
 use crate::integrity::now_ms;
 
 type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
-type Sink = Option<SplitSink<Ws, Message>>;
-type Connecting = Pin<Box<dyn Future<Output = Option<(Ws, String)>> + Send>>;
+type Sink = Option<TextSink>;
+/// Messages from the host, as text; ends when the connection does.
+type Incoming = Pin<Box<dyn Stream<Item = String> + Send>>;
+type Connecting = Pin<Box<dyn Future<Output = Option<Link>> + Send>>;
+
+/// A connection to the host, however it was made.
+struct Link {
+    sink: TextSink,
+    incoming: Incoming,
+    route: Route,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Route {
+    /// On the same network, at this address.
+    Direct(String),
+    Relay,
+}
+
+/// The relay is the fallback: the local network is faster and keeps traffic
+/// in the room, so it gets this long to answer first.
+const RELAY_HEAD_START: Duration = Duration::from_millis(1200);
 
 /// The host closes connections that are silent for 30 s.
 const PING_EVERY: Duration = Duration::from_secs(8);
@@ -93,6 +113,10 @@ pub struct Client {
     session: SavedSession,
     /// An address the student typed; always tried.
     manual_address: Option<String>,
+    /// The relay to try when the host isn't reachable directly.
+    relay: Option<String>,
+    /// How the last connection was made.
+    route: Option<Route>,
     mdns: bool,
     next_seq: u64,
     runs: HashMap<u32, oneshot::Sender<RunResult>>,
@@ -113,7 +137,13 @@ pub struct Client {
 }
 
 impl Client {
-    pub fn new(emit: Emitter, journal: LocalJournal, session: SavedSession, manual_address: Option<String>) -> Self {
+    pub fn new(
+        emit: Emitter,
+        journal: LocalJournal,
+        session: SavedSession,
+        manual_address: Option<String>,
+        relay: Option<String>,
+    ) -> Self {
         let next_seq = journal.last_seq().unwrap_or(0).max(session.acked) + 1;
         let ever_connected = session.token.is_some();
         Self {
@@ -121,6 +151,8 @@ impl Client {
             journal,
             session,
             manual_address,
+            relay,
+            route: None,
             mdns: true,
             next_seq,
             runs: HashMap::new(),
@@ -149,7 +181,7 @@ impl Client {
 
     pub async fn run(mut self, mut cmds: mpsc::UnboundedReceiver<Cmd>) {
         let mut sink: Sink = None;
-        let mut stream: Option<SplitStream<Ws>> = None;
+        let mut stream: Option<Incoming> = None;
         let mut connecting: Option<Connecting> = Some(self.connect(false));
         let mut retry_at: Option<Instant> = None;
         let mut failures = 0u32;
@@ -172,12 +204,15 @@ impl Client {
                 } => {
                     connecting = None;
                     match result {
-                        Some((ws, addr)) => {
-                            let (s, r) = ws.split();
-                            sink = Some(s);
-                            stream = Some(r);
+                        Some(link) => {
+                            sink = Some(link.sink);
+                            stream = Some(link.incoming);
                             failures = 0;
-                            self.session.address = Some(addr);
+                            if let Route::Direct(addr) = &link.route {
+                                self.session.address = Some(addr.clone());
+                            }
+                            tracing::info!(route = ?link.route, "connected to the host");
+                            self.route = Some(link.route);
                             self.send_hello(&mut sink).await;
                         }
                         None => {
@@ -205,18 +240,17 @@ impl Client {
                         None => pending().await,
                     }
                 } => match frame {
-                    Some(Ok(Message::Text(text))) => match decode::<HostMessage>(text.as_str()) {
+                    Some(text) => match decode::<HostMessage>(&text) {
                         Ok(msg) => self.on_host(msg, &mut sink).await,
                         Err(e) => tracing::warn!(error = %e, "ignored a malformed message from the host"),
                     },
-                    Some(Ok(Message::Close(_)) | Err(_)) | None => {
+                    None => {
                         sink = None;
                         stream = None;
                         down_since = Instant::now();
                         retry_at = Some(Instant::now() + Duration::from_millis(500));
                         self.on_disconnected();
                     }
-                    Some(Ok(_)) => {}
                 },
                 _ = ping.tick(), if sink.is_some() => {
                     send(&mut sink, &ClientMessage::Ping { client_time: now_ms() }).await;
@@ -236,11 +270,48 @@ impl Client {
             hints.extend(self.session.address.iter().cloned());
         }
         let mdns = self.mdns;
+        let relay = self.relay.clone();
+        let head_start = if self.route == Some(Route::Relay) { Duration::ZERO } else { RELAY_HEAD_START };
         Box::pin(async move {
-            let addr = discover::find(&code, hints, mdns, Duration::from_secs(4)).await?;
-            let url = format!("ws://{addr}{STUDENT_WS_PATH}");
-            let (ws, _) = timeout(Duration::from_secs(5), tokio_tungstenite::connect_async(url)).await.ok()?.ok()?;
-            Some((ws, addr))
+            let direct = async {
+                let addr = discover::find(&code, hints, mdns, Duration::from_secs(4)).await?;
+                let url = format!("ws://{addr}{STUDENT_WS_PATH}");
+                let (ws, _) = timeout(Duration::from_secs(5), tokio_tungstenite::connect_async(url)).await.ok()?.ok()?;
+                let (sink, incoming) = direct_link(ws);
+                Some(Link { sink, incoming, route: Route::Direct(addr) })
+            };
+            let Some(relay) = relay else { return direct.await };
+            let relayed = async {
+                tokio::time::sleep(head_start).await;
+                match deskcheck_relay::client::join(&relay, &code).await {
+                    Ok(link) => {
+                        // A message that fails to decrypt ends the connection;
+                        // reconnecting starts a fresh handshake.
+                        let incoming = link.stream.take_while(|r| ready(r.is_ok())).filter_map(|r| ready(r.ok()));
+                        Some(Link { sink: link.sink, incoming: Box::pin(incoming), route: Route::Relay })
+                    }
+                    Err(e) => {
+                        tracing::info!(error = %e, "the relay didn't connect");
+                        None
+                    }
+                }
+            };
+            // Whichever connects first wins; a failure waits for the other.
+            tokio::pin!(direct, relayed);
+            let (mut direct_failed, mut relay_failed) = (false, false);
+            loop {
+                tokio::select! {
+                    link = &mut direct, if !direct_failed => match link {
+                        Some(link) => return Some(link),
+                        None => direct_failed = true,
+                    },
+                    link = &mut relayed, if !relay_failed => match link {
+                        Some(link) => return Some(link),
+                        None => relay_failed = true,
+                    },
+                    else => return None,
+                }
+            }
         })
     }
 
@@ -522,8 +593,20 @@ impl Client {
 async fn send(sink: &mut Sink, msg: &ClientMessage) {
     if let Some(s) = sink.as_mut() {
         // A failed send shows up as a closed stream on the next read.
-        let _ = s.send(Message::Text(encode(msg).into())).await;
+        let _ = s.send(encode(msg)).await;
     }
+}
+
+/// A direct WebSocket to the host, as text in and out.
+fn direct_link(ws: Ws) -> (TextSink, Incoming) {
+    let (sink, stream) = ws.split();
+    let sink = sink
+        .sink_map_err(|e| LinkError::Connect(e.to_string()))
+        .with(|text: String| ready(Ok::<_, LinkError>(Message::Text(text.into()))));
+    let incoming = stream
+        .take_while(|frame| ready(matches!(frame, Ok(m) if !m.is_close())))
+        .filter_map(|frame| ready(if let Ok(Message::Text(text)) = frame { Some(text.as_str().to_owned()) } else { None }));
+    (Box::pin(sink), Box::pin(incoming))
 }
 
 fn backoff(failures: u32) -> Duration {

@@ -3,6 +3,7 @@ import type { EditorFeatures, TextChange } from "@deskcheck/protocol";
 import { monaco, monacoTheme } from "./monaco";
 import { guardClipboard } from "../clipboard";
 import { enableSnippets } from "./snippets";
+import type { Diagnostic } from "./diagnostics";
 
 /** An insertion this long that was not an internal paste is reported. */
 export const LARGE_INSERTION_CHARS = 80;
@@ -26,10 +27,48 @@ export interface CodeEditorProps {
   onCursor?(line: number, column: number): void;
   /** Ctrl/Cmd+Enter. */
   onRun?(): void;
+  /** Move the cursor here (e.g. a compiler error was clicked); a new object each time. */
+  reveal?: { line: number; column?: number };
 }
 
 const models = new Map<string, monaco.editor.ITextModel>();
 const viewStates = new Map<string, monaco.editor.ICodeEditorViewState | null>();
+/** The last run's diagnostics per file, applied when the file's model exists. */
+const runDiagnostics = new Map<string, Diagnostic[]>();
+const RUN_MARKERS = "deskcheck-run";
+
+function applyRunMarkers(key: string, model: monaco.editor.ITextModel) {
+  const markers = (runDiagnostics.get(key) ?? []).map((d) => {
+    const line = Math.min(d.line, model.getLineCount());
+    const word = d.column ? model.getWordAtPosition({ lineNumber: line, column: d.column }) : null;
+    return {
+      severity: d.severity === "error" ? monaco.MarkerSeverity.Error : monaco.MarkerSeverity.Warning,
+      message: d.message,
+      source: "Run",
+      startLineNumber: line,
+      startColumn: word?.startColumn ?? d.column ?? model.getLineFirstNonWhitespaceColumn(line) ?? 1,
+      endLineNumber: line,
+      endColumn: word?.endColumn ?? (d.column ? d.column + 1 : model.getLineMaxColumn(line)),
+    };
+  });
+  monaco.editor.setModelMarkers(model, RUN_MARKERS, markers);
+}
+
+/**
+ * Marks a run's errors in a question's files, replacing the previous run's.
+ * Pass no diagnostics to clear them.
+ */
+export function markRunDiagnostics(questionId: string, fileNames: string[], diagnostics: Diagnostic[]): void {
+  for (const name of fileNames) {
+    const key = modelKey(questionId, name);
+    runDiagnostics.set(
+      key,
+      diagnostics.filter((d) => d.file === name),
+    );
+    const model = models.get(key);
+    if (model && !model.isDisposed()) applyRunMarkers(key, model);
+  }
+}
 
 function modelKey(questionId: string, fileName: string): string {
   return `${questionId}/${fileName}`;
@@ -42,6 +81,7 @@ function getOrCreateModel(key: string, content: string, language: string): monac
     model.setEOL(monaco.editor.EndOfLineSequence.LF);
     model.updateOptions({ tabSize: 4, insertSpaces: true });
     models.set(key, model);
+    applyRunMarkers(key, model);
   }
   return model;
 }
@@ -56,6 +96,7 @@ export function disposeExamModels(): void {
   for (const m of models.values()) m.dispose();
   models.clear();
   viewStates.clear();
+  runDiagnostics.clear();
 }
 
 function featureOptions(f: EditorFeatures): monaco.editor.IEditorOptions & monaco.editor.IGlobalEditorOptions {
@@ -203,6 +244,16 @@ export function CodeEditor(props: CodeEditorProps) {
     if (pos) latest.current.onCursor?.(pos.lineNumber, pos.column);
     editor.focus();
   }, [questionId, fileName, language]);
+
+  const { reveal } = props;
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (!editor || !reveal) return;
+    const position = { lineNumber: reveal.line, column: reveal.column ?? 1 };
+    editor.setPosition(position);
+    editor.revealPositionInCenter(position);
+    editor.focus();
+  }, [reveal]);
 
   useEffect(() => {
     editorRef.current?.updateOptions({ readOnly, domReadOnly: readOnly });

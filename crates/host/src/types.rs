@@ -87,6 +87,9 @@ pub struct SessionSnapshot {
     #[ts(optional, type = "number")]
     pub started_at: Option<u64>,
     pub questions: Vec<QuestionSummary>,
+    /// How many questions each student gets: fewer than `questions` when the
+    /// exam has question pools.
+    pub questions_per_student: u32,
     pub students: Vec<StudentSummary>,
     /// Addresses students on the same network can reach directly.
     pub lan_addresses: Vec<String>,
@@ -106,6 +109,9 @@ pub struct TimelineEntry {
 #[ts(export)]
 pub struct StudentDetail {
     pub summary: StudentSummary,
+    /// The questions this student was given, in exam order: every question,
+    /// unless the exam has question pools.
+    pub questions: Vec<String>,
     pub answers: Vec<QuestionAnswer>,
     pub timeline: Vec<TimelineEntry>,
     pub messages: Vec<ChatMessage>,
@@ -138,4 +144,75 @@ pub enum HostEvent {
     Student { student: StudentSummary },
     Timeline { student_key: String, entry: TimelineEntry },
     StudentMessage { student_key: String, message: ChatMessage },
+}
+
+/// How one answer was written, rebuilt from the student's journal for the
+/// instructor to play back. Never sent to students.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct EditReplay {
+    pub question_id: String,
+    /// The file, for a code question; empty for a written answer.
+    pub file: String,
+    /// The exam's language id (e.g. `cpp`) for a code question, for highlighting.
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    /// The text before the first step: the starter file, or nothing.
+    pub initial: String,
+    /// Applied in order to `initial`, each to the result of the one before.
+    pub steps: Vec<ReplayStep>,
+    /// Whether the student's app recorded individual edits for this answer.
+    /// When it didn't (written answers before edit recording existed), every
+    /// step is a saved answer and the replay is coarser.
+    pub edits_recorded: bool,
+    /// Times the exam lost focus while this question was open.
+    pub away: Vec<ReplayAway>,
+}
+
+/// One change to the text: replace the UTF-16 range `[offset, offset +
+/// deleted)` with `text`, as the student's editor reported it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ReplayStep {
+    /// The student's clock, in milliseconds.
+    #[ts(type = "number")]
+    pub at: u64,
+    pub offset: u32,
+    pub deleted: u32,
+    pub text: String,
+    pub source: StepSource,
+    /// A block of text that appeared at once and wasn't pasted from inside the
+    /// exam: possibly copied in from somewhere else.
+    pub large: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum StepSource {
+    /// Typed, or an editor command such as undo or delete line.
+    Typed,
+    /// Pasted from text copied inside the exam.
+    InternalPaste,
+    /// Accepted from word suggestions or snippets.
+    Suggestion,
+    /// Inserted by the editor itself (a closing bracket, indentation).
+    Editor,
+    /// Not from a recorded edit: the text jumps to the next answer the student
+    /// saved. Used when edits weren't recorded, or didn't match what was saved.
+    SavedAnswer,
+}
+
+/// The exam window lost focus.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ReplayAway {
+    /// When focus came back, on the student's clock.
+    #[ts(type = "number")]
+    pub at: u64,
+    pub duration_ms: u32,
+    /// As judged for the activity log.
+    pub level: Level,
+    pub summary: String,
 }

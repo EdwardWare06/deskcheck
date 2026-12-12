@@ -7,6 +7,9 @@ Installers are built by GitHub Actions (`.github/workflows/release.yml`) when yo
 | `Deskcheck_X.Y.Z_universal.dmg` | macOS 12 or later, Apple Silicon and Intel |
 | `Deskcheck_X.Y.Z_x64-setup.exe` | Windows 10/11 (the one to hand out) |
 | `Deskcheck_X.Y.Z_x64_en-US.msi` | Windows, for IT departments that deploy MSIs |
+| `Deskcheck_X.Y.Z_amd64.deb` | Ubuntu, Debian and other distributions that use `.deb` packages (x64) |
+| `Deskcheck_X.Y.Z_amd64.AppImage` | Any other x64 Linux distribution |
+| `Deskcheck_X.Y.Z_universal.app.tar.gz`, `*.sig`, `latest.json` | Automatic updates (see [App updates](#app-updates)); nobody downloads these by hand |
 
 Nothing is code-signed yet, so people will see a warning on first launch. `docs/INSTALL.md` walks them through it.
 
@@ -47,11 +50,12 @@ A private repository's releases are private too: only people with access to the 
 
    Or from a terminal: `gh release create v0.2.0 --title "Deskcheck 0.2.0" --notes "..."`.
 
-3. **Watch the build** under the **Actions** tab (or `gh run watch`). The run has three jobs:
-   - **Typecheck and test** (Windows): checks the tag matches the version, runs `pnpm typecheck`, builds the frontend, runs `cargo test --workspace`. If it fails, nothing is built.
-   - **macOS** and **Windows** run in parallel after it, about 15–25 minutes each the first time (less once the Rust cache is warm).
+3. **Watch the build** under the **Actions** tab (or `gh run watch`). The run has five jobs:
+   - **Typecheck and test** (Windows): checks the updater signing secrets are set and the tag matches the version, runs `pnpm typecheck`, the frontend and update-feed tests, builds the frontend, runs `cargo test --workspace`. If it fails, nothing is built.
+   - **macOS**, **Windows** and **Linux** run in parallel after it, about 15–25 minutes each the first time (less once the Rust cache is warm).
+   - **Update feed** runs last and uploads `latest.json`, which is what tells installed copies about the new version. It needs macOS and Windows to have succeeded; if only Linux failed, the feed is still published without Linux.
 
-4. **The installers appear on the release page** under **Assets** as each job finishes. Until they do, the release only shows the source code archives, so publish the release a little before you share the link, or share it once both jobs are green.
+4. **The installers appear on the release page** under **Assets** as each job finishes. Until they do, the release only shows the source code archives, so publish the release a little before you share the link, or share it once all the jobs are green.
 
 ### If something fails
 
@@ -61,16 +65,64 @@ A private repository's releases are private too: only people with access to the 
   git tag -f v0.2.0 && git push -f origin v0.2.0
   ```
 
-  then **Actions → Release → Run workflow**, enter `v0.2.0`. A manual run uploads to the existing release and replaces files with the same name.
+  then **Actions → Release → Run workflow**, enter `v0.2.0`. A manual run uploads to the existing release and replaces files with the same name, including `latest.json`.
 - A release workflow runs the copy of `release.yml` in the tagged commit, so changes to the workflow only take effect for tags made after them.
 
 ### Trying a build locally (Windows)
 
+A release build signs its update files, so it needs the updater key (see below) in the environment:
+
 ```sh
+export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/deskcheck-updater.key)"
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$(cat ~/.tauri/deskcheck-updater.key.password)"
 CARGO_TARGET_DIR=target/dist pnpm --filter @deskcheck/desktop tauri build
 ```
 
-Installers land in `target/dist/release/bundle/msi/` and `target/dist/release/bundle/nsis/`. A separate target dir keeps it from fighting a running `pnpm dev`. The macOS build can only be made on a Mac (or in CI).
+Installers land in `target/dist/release/bundle/msi/` and `target/dist/release/bundle/nsis/`. A separate target dir keeps it from fighting a running `pnpm dev`. The macOS build can only be made on a Mac, and the Linux build on Linux (or both in CI).
+
+## App updates
+
+Installed copies check for a new version when they start, using Tauri's updater. If there is one, a small notice offers to download it, install it and restart (**Update** or **Later**). Both sides also have **Check for updates**: in the student settings menu, and under **Appearance** in the instructor sidebar.
+
+Updates never interrupt an exam. Nothing is checked or shown while a student is in a live or practice exam (or has an interrupted exam waiting to be resumed), or while an instructor is hosting a session, previewing an exam or saving an edit. Debug builds (`pnpm dev`) don't check on their own.
+
+**How it finds updates.** The app reads `https://github.com/EdwardWare06/deskcheck/releases/latest/download/latest.json` (set in `tauri.conf.json` under `plugins > updater`). GitHub serves that from the newest published release that isn't marked as a pre-release, so:
+
+- a release is offered to users once its **Update feed** job has uploaded `latest.json`. Until then, the newest release has no feed and the app quietly finds nothing;
+- a release marked **pre-release** is never offered, which is a way to try a build before everyone gets it;
+- `latest.json` points each platform at its update file: the universal `.app.tar.gz` on macOS (for both Apple Silicon and Intel), the setup `.exe` on Windows (the `.msi` for copies installed from the `.msi`), the `.AppImage` on Linux (the `.deb` for copies installed from the `.deb`). `scripts/updater-manifest.mjs` writes it from the `.sig` files on the release.
+
+**The signing key.** Update files are signed, and the app installs only updates signed by the key whose public half is in `tauri.conf.json` (`plugins > updater > pubkey`). This is separate from Apple and Windows code signing, and free. The private key and its password are kept outside the repository:
+
+- `~/.tauri/deskcheck-updater.key` (on Windows, `C:\Users\<you>\.tauri\deskcheck-updater.key`)
+- `~/.tauri/deskcheck-updater.key.password`
+
+Back both up somewhere safe, such as a password manager. If the key is lost, copies already installed can't be updated any more: everyone would have to download and install the next version by hand, and the new public key would go in `tauri.conf.json`.
+
+**Repository secrets.** The release workflow needs the key and its password as secrets, and its first job stops with an error if they're missing. Add them once, from Git Bash in the repository folder (this reads the files without printing them):
+
+```sh
+gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.tauri/deskcheck-updater.key
+gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD < ~/.tauri/deskcheck-updater.key.password
+```
+
+Check with `gh secret list`. To make a new key (for example after a leak), run `pnpm --filter @deskcheck/desktop tauri signer generate -w ~/.tauri/deskcheck-updater.key` with a new password, put the contents of `deskcheck-updater.key.pub` in `tauri.conf.json`, and set both secrets again. Copies with the old public key can't verify updates signed with the new one, so they need one manual install.
+
+**Private repositories.** The app downloads the feed and the update files without signing in to GitHub. While the repository is private, those downloads fail, so installed copies never see an update (the check fails quietly; **Check for updates** says it couldn't check). Updates start working once the repository is public. Until then, hand out new versions as before. Hosting the feed somewhere public (for example a separate public repository that only holds releases) would also work, but isn't set up.
+
+## The relay (optional)
+
+Builds take the relay address from the `DESKCHECK_RELAY_URL` repository
+variable, plus an optional `DESKCHECK_RELAY_TOKEN` secret. Without them, the
+app works on the local network only. To set them up after the relay is
+running (see `docs/RELAY.md`):
+
+```sh
+gh variable set DESKCHECK_RELAY_URL --body "https://relay.example.edu"
+gh secret set DESKCHECK_RELAY_TOKEN     # only if the relay was started with a token; paste it when asked
+```
+
+They take effect in the next release you publish.
 
 ## Code signing (not set up)
 

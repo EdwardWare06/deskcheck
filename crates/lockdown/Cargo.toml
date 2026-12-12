@@ -10,7 +10,6 @@ deskcheck-protocol.workspace = true
 deskcheck-integrity.workspace = true
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 
-
 [target.'cfg(windows)'.dependencies]
 tracing = "0.1"
 windows-sys = { version = "0.101", features = [
@@ -22,6 +21,12 @@ windows-sys = { version = "0.101", features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+# Pure-Rust X11 client (no libxcb or Xlib needed at build time). XInput 2
+# gives input timing for the whole session; see src/linux.rs.
+[target.'cfg(target_os = "linux")'.dependencies]
+tracing = "0.1"
+x11rb = { version = "0.13", features = ["xinput"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

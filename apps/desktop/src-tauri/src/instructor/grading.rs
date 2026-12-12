@@ -12,7 +12,7 @@ use std::sync::Mutex;
 
 use deskcheck_exam_format::{Answer, GradeOutcome, GradingMethod, Question, QuestionKind, auto_grade, grading_method};
 use deskcheck_runner::TestReport;
-use deskcheck_host::StudentStatus;
+use deskcheck_host::{StudentDetail, StudentStatus};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Runtime, State};
 use ts_rs::TS;
@@ -114,7 +114,15 @@ pub struct GradingEntry {
     pub grade: Option<HandGrade>,
 }
 
-/// Everything needed to grade one question across the class.
+/// Whether a student was given a question. Every student is given every
+/// question unless the exam has question pools; a student with no detail
+/// (which shouldn't happen) is treated as given everything.
+pub fn was_given(detail: Option<&StudentDetail>, question_id: &str) -> bool {
+    detail.is_none_or(|d| d.questions.iter().any(|q| q == question_id))
+}
+
+/// Everything needed to grade one question across the class: the students
+/// who were given it.
 #[derive(Debug, Clone, Serialize, TS)]
 #[ts(export)]
 pub struct GradingSheet {
@@ -132,7 +140,7 @@ pub struct GradingProgress {
     pub title: Option<String>,
     /// Students whose answer to this question has points (by hand or automatically).
     pub graded: u32,
-    /// Students who count: everyone except removed students.
+    /// Students who count: everyone given this question, except removed students.
     pub students: u32,
     /// Graded by the instructor rather than from an answer key.
     pub needs_hand: bool,
@@ -154,17 +162,17 @@ pub async fn grading_sheet<R: Runtime>(
         .enumerate()
         .find(|(_, q)| q.id == question_id)
         .ok_or("That question isn't in this exam.")?;
-    let mut details = data.details;
     let entries = data
         .snapshot
         .students
         .into_iter()
-        .filter(|s| s.status != StudentStatus::Removed)
+        .filter(|s| s.status != StudentStatus::Removed && was_given(data.details.get(&s.key), &question.id))
         .map(|s| {
-            let answer = details
-                .remove(&s.key)
-                .and_then(|d| d.answers.into_iter().find(|a| a.question_id == question.id))
-                .map(|a| a.answer);
+            let answer = data
+                .details
+                .get(&s.key)
+                .and_then(|d| d.answers.iter().find(|a| a.question_id == question.id))
+                .map(|a| a.answer.clone());
             GradingEntry {
                 auto: auto_grade(question, answer.as_ref()),
                 grade: book.get(&s.key, &question.id).cloned(),
@@ -193,7 +201,8 @@ pub async fn grading_progress<R: Runtime>(
         .questions
         .iter()
         .map(|q| {
-            let graded = students
+            let given: Vec<_> = students.iter().filter(|s| was_given(data.details.get(&s.key), &q.id)).collect();
+            let graded = given
                 .iter()
                 .filter(|s| {
                     let answer = data
@@ -208,7 +217,7 @@ pub async fn grading_progress<R: Runtime>(
                 question_id: q.id.clone(),
                 title: q.title.clone(),
                 graded,
-                students: students.len() as u32,
+                students: given.len() as u32,
                 needs_hand: grading_method(q) != GradingMethod::Automatic,
             }
         })
@@ -244,6 +253,9 @@ pub async fn grade_set<R: Runtime>(
         .ok_or("That question isn't in this exam.")?;
     if !data.snapshot.students.iter().any(|s| s.key == input.student_key) {
         return Err("That student isn't in this session.".into());
+    }
+    if !was_given(data.details.get(&input.student_key), &input.question_id) {
+        return Err("That student wasn't given this question.".into());
     }
     let grade = match input.points {
         None => None,

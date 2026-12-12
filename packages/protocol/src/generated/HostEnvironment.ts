@@ -11,4 +11,9 @@ lan_addresses: Array<string>, port: number,
 /**
  * Whether the usual port is free (or already used by this app's session).
  */
-port_available: boolean, };
+port_available: boolean, 
+/**
+ * The relay students off this network can join through, if this build
+ * has one.
+ */
+relay: string | null, };

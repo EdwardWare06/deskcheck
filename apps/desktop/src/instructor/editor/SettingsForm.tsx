@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { Diagnostic, EditorFeatures, Exam, IntegrityPolicy } from "@deskcheck/protocol";
 import { Banner, Checkbox, TextAreaField, TextField } from "@deskcheck/ui";
 import { NumberField, PromptField } from "./fields";
-import { blankToUndefined, formMessage } from "./model";
+import { blankToUndefined, diagnosticPool, formMessage } from "./model";
 
 export function SettingsForm({
   exam,
@@ -26,9 +26,15 @@ export function SettingsForm({
       {errors.length > 0 && (
         <Banner tone="danger" title="Fix before hosting">
           <ul className="diag-list">
-            {errors.map((d, i) => (
-              <li key={i}>{formMessage(d)}</li>
-            ))}
+            {errors.map((d, i) => {
+              const pool = diagnosticPool(d);
+              return (
+                <li key={i}>
+                  {pool !== null && <>Pool “{pool}”: </>}
+                  {formMessage(d)}
+                </li>
+              );
+            })}
           </ul>
         </Banner>
       )}

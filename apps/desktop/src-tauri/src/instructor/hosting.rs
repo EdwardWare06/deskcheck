@@ -11,14 +11,14 @@ use std::sync::Arc;
 
 use deskcheck_exam_format::{Exam, GradeOutcome, GradingMethod, auto_grade, grading_method, parse_exam, to_toml};
 use deskcheck_host::{
-    Archive, Command, HostConfig, HostHandle, HostPhase, QuestionSummary, SessionSnapshot, StudentDetail, StudentStatus,
+    Archive, Command, HostConfig, HostHandle, HostPhase, QuestionSummary, RelayStatus, SessionSnapshot, StudentDetail, StudentStatus,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use ts_rs::TS;
 
 use super::coderun::ExamRunner;
-use super::grading::{GradeBook, effective_points};
+use super::grading::{GradeBook, effective_points, was_given};
 use super::library::{exam_path, exams_dir};
 use crate::integrity::now_ms;
 
@@ -89,6 +89,9 @@ pub struct HostEnvironment {
     pub port: u16,
     /// Whether the usual port is free (or already used by this app's session).
     pub port_available: bool,
+    /// The relay students off this network can join through, if this build
+    /// has one.
+    pub relay: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -102,12 +105,16 @@ pub struct StudentResult {
     pub submitted_at: Option<u64>,
     /// Points so far: automatic grades, with the instructor's grades taking precedence.
     pub points: f64,
+    /// What this student's questions are worth. The same for everyone unless
+    /// the exam has pools whose questions are worth different points.
+    pub total_points: f64,
     /// Questions with no points yet (waiting for the instructor).
     pub ungraded: u32,
     pub flags: u32,
     pub notices: u32,
-    /// One per question, in exam order: the automatic grade.
-    pub outcomes: Vec<GradeOutcome>,
+    /// One per question, in exam order: the automatic grade, or `None` for a
+    /// question this student wasn't given (from a question pool).
+    pub outcomes: Vec<Option<GradeOutcome>>,
     /// One per question, in exam order: the points that count, if graded yet.
     #[ts(type = "Array<number | null>")]
     pub scores: Vec<Option<f64>>,
@@ -123,8 +130,9 @@ pub struct StudentResult {
 pub struct ResultsTable {
     pub exam_title: String,
     pub questions: Vec<QuestionSummary>,
+    /// What a student's exam is worth; see [`Exam::total_points`].
     pub total_points: f64,
-    /// Points available from automatically graded questions.
+    /// The most a student can earn from automatically graded questions.
     pub auto_points: f64,
     pub students: Vec<StudentResult>,
 }
@@ -186,26 +194,41 @@ fn results_table(
     mut details: HashMap<String, StudentDetail>,
     book: &GradeBook,
 ) -> ResultsTable {
-    let auto_points: f64 =
-        exam.questions.iter().filter(|q| grading_method(q) == GradingMethod::Automatic).map(|q| q.points).sum();
+    let automatic = Exam {
+        questions: exam.questions.iter().filter(|q| grading_method(q) == GradingMethod::Automatic).cloned().collect(),
+        ..exam.clone()
+    };
 
     let students = snapshot
         .students
         .into_iter()
         .map(|s| {
-            let answers = details.remove(&s.key).map(|d| d.answers).unwrap_or_default();
+            let detail = details.remove(&s.key);
             let n = exam.questions.len();
             let (mut outcomes, mut scores, mut by_hand, mut comments) =
                 (Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n));
+            let mut total_points = 0.0;
             for q in &exam.questions {
-                let answer = answers.iter().find(|a| a.question_id == q.id).map(|a| &a.answer);
+                if !was_given(detail.as_ref(), &q.id) {
+                    outcomes.push(None);
+                    scores.push(None);
+                    by_hand.push(false);
+                    comments.push(None);
+                    continue;
+                }
+                total_points += q.points;
+                let answer = detail
+                    .as_ref()
+                    .and_then(|d| d.answers.iter().find(|a| a.question_id == q.id))
+                    .map(|a| &a.answer);
                 let outcome = auto_grade(q, answer);
                 let hand = book.get(&s.key, &q.id);
                 scores.push(effective_points(&outcome, hand));
                 by_hand.push(hand.is_some());
                 comments.push(hand.and_then(|h| h.comment.clone()));
-                outcomes.push(outcome);
+                outcomes.push(Some(outcome));
             }
+            let ungraded = outcomes.iter().zip(&scores).filter(|(o, p)| o.is_some() && p.is_none()).count() as u32;
             StudentResult {
                 key: s.key,
                 name: s.name,
@@ -213,7 +236,8 @@ fn results_table(
                 status: s.status,
                 submitted_at: s.submitted_at,
                 points: scores.iter().flatten().sum(),
-                ungraded: scores.iter().filter(|p| p.is_none()).count() as u32,
+                total_points,
+                ungraded,
                 flags: s.flags,
                 notices: s.notices,
                 outcomes,
@@ -228,7 +252,7 @@ fn results_table(
         exam_title: exam.title.clone(),
         questions: snapshot.questions,
         total_points: exam.total_points(),
-        auto_points,
+        auto_points: automatic.total_points(),
         students,
     }
 }
@@ -298,6 +322,7 @@ async fn begin<R: Runtime>(
         advertise: true,
         roster,
         runner: Some(Arc::new(ExamRunner::new(runs_dir(app)?))),
+        relay: crate::relay::host_config(&app.path().app_data_dir().map_err(|e| e.to_string())?),
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -419,6 +444,28 @@ pub async fn session_detail<R: Runtime>(
     Ok(Archive::open(&session_dir(&app, &session_id)?).map_err(|e| e.to_string())?.detail(&key))
 }
 
+/// How a student wrote one answer, for the replay in their details. `file` is
+/// the code file, or empty for a written answer. Instructor-only, like the
+/// rest of a student's record: nothing here is ever sent to students.
+#[tauri::command]
+pub async fn session_replay<R: Runtime>(
+    app: AppHandle<R>,
+    hosting: State<'_, Hosting>,
+    session_id: String,
+    key: String,
+    question_id: String,
+    file: String,
+) -> Result<Option<deskcheck_host::EditReplay>, String> {
+    {
+        let slot = hosting.active.lock().await;
+        if let Some(active) = slot.as_ref().filter(|a| a.record.id == session_id) {
+            return active.handle.replay(key, question_id, file).await.map_err(|e| e.to_string());
+        }
+    }
+    let archive = Archive::open(&session_dir(&app, &session_id)?).map_err(|e| e.to_string())?;
+    Ok(archive.replay(&key, &question_id, &file))
+}
+
 /// Remove a session from the list. Its folder moves to `sessions/.trash`.
 #[tauri::command]
 pub async fn session_delete<R: Runtime>(
@@ -435,12 +482,24 @@ pub async fn session_delete<R: Runtime>(
     std::fs::rename(&dir, trash.join(&session_id)).map_err(|e| format!("Couldn't remove the session: {e}"))
 }
 
+/// Whether students off this network can reach the running session.
+#[tauri::command]
+pub async fn host_relay_status(hosting: State<'_, Hosting>) -> Result<RelayStatus, String> {
+    let slot = hosting.active.lock().await;
+    Ok(slot.as_ref().map_or(RelayStatus::Off, |a| a.handle.relay_status()))
+}
+
 #[tauri::command]
 pub async fn host_environment(hosting: State<'_, Hosting>) -> Result<HostEnvironment, String> {
     let hosting_now = hosting.active.lock().await.is_some();
     let port = deskcheck_host::DEFAULT_PORT;
     let port_available = hosting_now || std::net::TcpListener::bind(("0.0.0.0", port)).is_ok();
-    Ok(HostEnvironment { lan_addresses: deskcheck_host::lan_addresses(), port, port_available })
+    Ok(HostEnvironment {
+        lan_addresses: deskcheck_host::lan_addresses(),
+        port,
+        port_available,
+        relay: crate::relay::address(),
+    })
 }
 
 #[tauri::command]

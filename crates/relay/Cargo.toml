@@ -1,0 +1,38 @@
+[package]
+name = "deskcheck-relay"
+description = "Relay for networks that block direct connections: join-code rendezvous and end-to-end encrypted forwarding"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+# Connecting to a relay, for the host and the student app.
+client = ["dep:tokio-tungstenite"]
+# The relay server itself.
+server = ["dep:axum", "dep:tracing-subscriber", "tokio/rt-multi-thread"]
+
+[[bin]]
+name = "deskcheck-relay"
+required-features = ["server"]
+
+[dependencies]
+deskcheck-protocol.workspace = true
+futures-util = "0.3"
+getrandom = "0.4"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+snow = "0.10"
+thiserror.workspace = true
+tokio = { version = "1", features = ["macros", "net", "sync", "time"] }
+tracing = "0.1"
+axum = { version = "0.8", features = ["ws"], optional = true }
+tokio-tungstenite = { version = "0.30", features = ["native-tls"], optional = true }
+tracing-subscriber = { version = "0.3", features = ["env-filter"], optional = true }
+
+[dev-dependencies]
+deskcheck-relay = { path = ".", features = ["client", "server"] }
+
+[lints]
+workspace = true

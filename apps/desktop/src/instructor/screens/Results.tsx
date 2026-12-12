@@ -6,6 +6,7 @@ import { pickCsvPath } from "../dialogs";
 import { GRADES_CHANGED, onboarding } from "../data";
 import { formatPoints } from "../workspace";
 import { STATUS } from "./status";
+import "../pools.css";
 
 function csvCell(value: string | number): string {
   const s = String(value);
@@ -14,14 +15,24 @@ function csvCell(value: string | number): string {
   return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
+/** What a cell says for a question the student wasn't given (question pools). */
+const NOT_ASSIGNED = "Not assigned";
+
+/** Whether students' exams are worth different totals (pools with unequal points). */
+function totalsVary(table: ResultsTable): boolean {
+  return table.students.some((s) => s.total_points !== table.total_points);
+}
+
 export function toCsv(table: ResultsTable): string {
+  const varying = totalsVary(table);
   const header = [
     "Name",
     "Student ID",
     "Status",
     "Submitted",
     ...table.questions.map((q, i) => `Q${i + 1}${q.title ? ` ${q.title}` : ""} (/${formatPoints(q.points)})`),
-    `Total (/${formatPoints(table.total_points)})`,
+    varying ? "Total" : `Total (/${formatPoints(table.total_points)})`,
+    ...(varying ? ["Out of"] : []),
     "Questions not graded yet",
     "Flags",
     "Notices",
@@ -33,10 +44,12 @@ export function toCsv(table: ResultsTable): string {
     STATUS[s.status].label,
     s.submitted_at ? new Date(s.submitted_at).toISOString() : "",
     ...table.questions.map((_, i) => {
+      if (s.outcomes[i] === null) return NOT_ASSIGNED;
       const p = s.scores[i];
       return p === null || p === undefined ? "" : formatPoints(p);
     }),
     formatPoints(s.points),
+    ...(varying ? [formatPoints(s.total_points)] : []),
     s.ungraded,
     s.flags,
     s.notices,
@@ -165,7 +178,9 @@ export function Results({
                 ))}
                 <th scope="col" className="num">
                   Total
-                  <div className="muted small">/{formatPoints(table.total_points)}</div>
+                  <div className="muted small">
+                    {totalsVary(table) ? "varies" : `/${formatPoints(table.total_points)}`}
+                  </div>
                 </th>
                 <th scope="col">Flags</th>
               </tr>
@@ -184,6 +199,13 @@ export function Results({
                   <td>{STATUS[s.status].label}</td>
                   {table.questions.map((q, i) => {
                     const o = s.outcomes[i];
+                    if (o === null) {
+                      return (
+                        <td key={q.id} className="num pool-unassigned" title="This student wasn't given this question">
+                          {NOT_ASSIGNED.toLowerCase()}
+                        </td>
+                      );
+                    }
                     const p = s.scores[i];
                     const hand = s.by_hand[i];
                     const title = hand
@@ -199,6 +221,9 @@ export function Results({
                   })}
                   <td className="num mono">
                     <strong>{formatPoints(s.points)}</strong>
+                    {s.total_points !== table.total_points && (
+                      <span className="muted small"> /{formatPoints(s.total_points)}</span>
+                    )}
                     {s.ungraded > 0 && <div className="muted small results-grid__left">{s.ungraded} to grade</div>}
                   </td>
                   <td>{s.flags > 0 ? <Tag tone="danger">{s.flags}</Tag> : <span className="muted">0</span>}</td>

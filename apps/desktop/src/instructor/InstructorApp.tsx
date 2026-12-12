@@ -18,6 +18,7 @@ import { Sidebar } from "./shell/Sidebar";
 import { StatusBar } from "./shell/StatusBar";
 import { TabBar, type TabInfo } from "./shell/TabBar";
 import { WorkspaceContext, type LiveStatus, type Page, type Workspace } from "./workspace";
+import { useUpdateChecks } from "../updates/updater";
 import "./instructor.css";
 
 type Tab =
@@ -86,6 +87,17 @@ export function InstructorApp({ onSwitchRole }: { onSwitchRole(): void }) {
   }, [tabs, view]);
 
   const activeKey = view.kind === "tab" && tabs.some((t) => t.key === view.key) ? view.key : null;
+
+  // No update checks or prompts while an exam is live or about to be, while a
+  // preview is running, or while an edit is still being saved. Until the
+  // live-session lookup above finishes, assume one may be running.
+  useUpdateChecks(
+    !ready ||
+      live !== null ||
+      hostTarget !== null ||
+      tabs.some((t) => t.kind === "preview") ||
+      Object.values(editorStatus).some((s) => s.saving),
+  );
 
   const openTab = useCallback((tab: Tab) => {
     setTabs((t) => {

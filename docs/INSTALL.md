@@ -8,8 +8,11 @@ On the release page you were sent, scroll to **Assets** and download the file fo
 
 - **Mac** (Apple Silicon or Intel, macOS 12 or later): `Deskcheck_…_universal.dmg`
 - **Windows**: `Deskcheck_…_x64-setup.exe`
+- **Linux** (x64): `Deskcheck_…_amd64.deb` on Ubuntu, Debian, Linux Mint and similar; `Deskcheck_…_amd64.AppImage` on other distributions. See [Installing on Linux](#installing-on-linux).
 
 Ignore the other files.
+
+**Updates.** Once installed, Deskcheck checks for a new version when it starts and offers to update and restart. It never does this during an exam, and you can choose **Later**.
 
 ## 2. Install on a Mac
 
@@ -57,6 +60,34 @@ A live exam needs a second computer for the student: another Mac or a Windows PC
 Some campus and guest Wi-Fi networks don't let computers talk to each other. If the student's computer can't find your exam, try a home network or a phone's hotspot with both computers on it.
 
 During an exam the student's computer is locked to Deskcheck. They can still finish if the connection drops: their work is saved on their computer and sent to yours when it's back.
+
+## Installing on Linux
+
+Deskcheck is built for x64 Linux with a desktop (GNOME, KDE Plasma, Xfce, Cinnamon and others).
+
+**`.deb` (Ubuntu 22.04 or later, Debian 12 or later, Linux Mint 21 or later).** In a terminal, in the folder you downloaded it to:
+
+```sh
+sudo apt install ./Deskcheck_*_amd64.deb
+```
+
+Deskcheck then appears with your other apps. To remove it: `sudo apt remove deskcheck`. Updates to a `.deb` install ask for your password, like any system package.
+
+**AppImage (other distributions).** Make it executable and run it:
+
+```sh
+chmod +x Deskcheck_*_amd64.AppImage
+./Deskcheck_*_amd64.AppImage
+```
+
+If it doesn't start and mentions FUSE, install `libfuse2` (on Ubuntu 24.04 and later, `libfuse2t64`). Keep the AppImage where it is: updates replace that file.
+
+**Lockdown on Linux is weaker than on a Mac or Windows PC.** Deskcheck fills the screen and records whenever the student leaves the exam, but it can't stop them switching to another app, and it can't hide the exam from screenshots. How much it can record depends on the desktop session:
+
+- **X11** sessions: it also records which app the student switched to, and whether they typed or clicked there.
+- **Wayland** sessions (the default on recent Ubuntu, Fedora and Debian): it records only that the student left the exam and for how long.
+
+To get the X11 behavior on Ubuntu, choose **Ubuntu on Xorg** from the gear icon on the login screen before logging in. What Deskcheck couldn't do on a student's computer appears in that student's activity on your dashboard, so you can see who was on Linux and what was recorded.
 
 ## Running code (optional)
 

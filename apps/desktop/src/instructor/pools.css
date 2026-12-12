@@ -1,0 +1,17 @@
+/* Question pools (exam editor, results) ---------------------------------------------- */
+
+.pool-field .dk-input--mono::placeholder {
+  font-family: var(--dk-font-ui);
+}
+
+/* In the question list: which pool a question is in. */
+.pool-tag {
+  color: var(--dk-text-muted);
+}
+
+/* A results cell for a question the student wasn't given. */
+.pool-unassigned {
+  color: var(--dk-text-faint);
+  font-size: var(--dk-text-sm);
+  white-space: nowrap;
+}

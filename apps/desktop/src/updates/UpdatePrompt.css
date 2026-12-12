@@ -1,0 +1,86 @@
+.update-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--dk-border-strong);
+  border-radius: var(--dk-radius-lg);
+  background: var(--dk-bg);
+  color: var(--dk-text);
+  font-size: var(--dk-text-sm);
+  line-height: 1.4;
+}
+
+/* Bottom right, above page content but below dialogs. */
+.update-prompt--floating {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 90;
+  width: 320px;
+  box-shadow: var(--dk-shadow-md);
+  animation: update-prompt-in 160ms var(--dk-ease);
+}
+
+.update-prompt--inline {
+  margin-bottom: 8px;
+}
+
+.update-prompt__body {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.update-prompt__body > .codicon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--dk-accent);
+}
+.update-prompt--ok .update-prompt__body > .codicon {
+  color: var(--dk-ok);
+}
+.update-prompt--danger .update-prompt__body > .codicon {
+  color: var(--dk-danger);
+}
+
+.update-prompt__percent {
+  color: var(--dk-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.update-prompt__bar {
+  height: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--dk-bg-sunken);
+}
+.update-prompt__fill {
+  height: 100%;
+  background: var(--dk-accent);
+  transition: width 120ms linear;
+}
+
+.update-prompt__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.update-prompt--inline .update-prompt__actions {
+  justify-content: flex-start;
+}
+
+@keyframes update-prompt-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .update-prompt--floating {
+    animation: none;
+  }
+  .update-prompt__fill {
+    transition: none;
+  }
+}

@@ -5,6 +5,7 @@ import { Banner, Button, Dialog, Dot, Icon, Tag, cx, formatAgo, formatCountdown,
 import { instructorApi, onHostEvent } from "../api";
 import { liveStatusOf, useWorkspace, type LiveStatus } from "../workspace";
 import { StudentDrawer } from "./StudentDrawer";
+import { RelayLine, useRelayStatus } from "./RelayLine";
 import { Results } from "./Results";
 import { STATUS } from "./status";
 import { formatJoinCode } from "../../student/joinCode";
@@ -158,12 +159,14 @@ export function Session({
   };
   const selectedStudent = snap.students.find((s) => s.key === selected) ?? null;
   const addresses = snap.lan_addresses.map((a) => `${a}:${snap.port}`);
+  const relay = useRelayStatus();
   const members = snap.students.filter((s) => s.status !== "removed");
+  // With question pools, each student has fewer questions than the exam.
+  const perStudent = snap.questions_per_student;
   const answeredShare =
-    members.length === 0 || snap.questions.length === 0
+    members.length === 0 || perStudent === 0
       ? 0
-      : members.reduce((n, s) => n + Math.min(s.answered, snap.questions.length), 0) /
-        (members.length * snap.questions.length);
+      : members.reduce((n, s) => n + Math.min(s.answered, perStudent), 0) / (members.length * perStudent);
 
   useEffect(() => {
     onStatus(liveStatusOf(sessionId, snap, needsAttention));
@@ -248,6 +251,7 @@ export function Session({
               Students open Deskcheck, choose “I'm taking an exam” and enter this code. On the same network they find
               this computer automatically.
             </p>
+            <RelayLine status={relay} />
             {addresses.length > 0 && (
               <details className="join-card__addresses">
                 <summary className="small">If they can't find it</summary>
@@ -332,7 +336,7 @@ export function Session({
           {view === "students" ? (
             <StudentsTable
               students={snap.students}
-              questions={snap.questions.length}
+              questions={perStudent}
               phase={snap.phase}
               selected={selected}
               asking={asking}
@@ -355,6 +359,7 @@ export function Session({
             questions={snap.questions}
             phase={snap.phase}
             version={detailVersion}
+            sessionId={sessionId}
             load={instructorApi.hostDetail}
             onCommand={command}
             onClose={() => select(null)}

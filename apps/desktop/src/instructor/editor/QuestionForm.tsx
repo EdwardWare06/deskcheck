@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type {
   ChoiceOption,
   CodeQuestion,
@@ -14,7 +14,7 @@ import type {
 import { Banner, Button, Checkbox, Icon, SelectField, Tag, TextAreaField, TextField, cx } from "@deskcheck/ui";
 import { NumberField, PromptField } from "./fields";
 import { MonacoField } from "./MonacoField";
-import { QUESTION_TYPES, blankToUndefined, formMessage, move, nextOptionId } from "./model";
+import { QUESTION_TYPES, blankToUndefined, capitalize, formMessage, move, nextOptionId } from "./model";
 
 type Props = {
   question: Question;
@@ -23,9 +23,11 @@ type Props = {
   diagnostics: Diagnostic[];
   languages: ReadonlyArray<Language>;
   theme: "light" | "dark";
+  /** Which pool the question is in; it needs the whole exam, so the editor provides it. */
+  poolField?: ReactNode;
 };
 
-export function QuestionForm({ question: q, index, onChange, diagnostics, languages, theme }: Props) {
+export function QuestionForm({ question: q, index, onChange, diagnostics, languages, theme, poolField }: Props) {
   const type = QUESTION_TYPES.find((t) => t.type === q.type);
   const errors = diagnostics.filter((d) => d.severity === "error");
   const warnings = diagnostics.filter((d) => d.severity === "warning");
@@ -126,6 +128,8 @@ export function QuestionForm({ question: q, index, onChange, diagnostics, langua
         <CodeForm q={q} languages={languages} theme={theme} onChange={(c) => onChange({ ...q, ...c })} />
       )}
 
+      {poolField}
+
       <details className="qform__advanced">
         <summary>Advanced</summary>
         <TextField
@@ -147,10 +151,6 @@ function describeIds(q: Question, message: string): string {
     const i = q.options.findIndex((o) => o.id === id);
     return i < 0 ? whole : `option ${i + 1}`;
   });
-}
-
-function capitalize(s: string): string {
-  return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 // ---------------------------------------------------------------------------

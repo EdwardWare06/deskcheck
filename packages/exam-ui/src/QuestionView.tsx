@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { Answer, StudentQuestion } from "@deskcheck/protocol";
+import type { Answer, StudentQuestion, TextChange } from "@deskcheck/protocol";
 import { Button, Tag } from "@deskcheck/ui";
 import type { ExamController } from "./controller";
 import { Markdown } from "./Markdown";
@@ -38,6 +38,8 @@ export function QuestionView(props: Props) {
   const { question: q, controller } = props;
   const set = (a: Answer) => controller.setAnswer(q.id, a);
   const onPasteBlocked = (chars: number) => controller.reportIntegrity({ type: "external_paste_blocked", chars });
+  // A written answer is journaled like a code file with no name.
+  const recordTextEdits = (changes: TextChange[]) => controller.recordEdits(q.id, "", changes);
 
   const header = (
     <header className="dk-question__header">
@@ -129,6 +131,7 @@ export function QuestionView(props: Props) {
                 key={q.id}
                 answer={props.answer}
                 onChange={set}
+                onEdits={recordTextEdits}
                 onPasteBlocked={onPasteBlocked}
                 disabled={props.disabled}
               />
@@ -140,6 +143,7 @@ export function QuestionView(props: Props) {
                 minWords={q.min_words}
                 maxWords={q.max_words}
                 onChange={set}
+                onEdits={recordTextEdits}
                 onPasteBlocked={onPasteBlocked}
                 disabled={props.disabled}
               />

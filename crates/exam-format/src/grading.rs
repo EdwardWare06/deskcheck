@@ -165,6 +165,7 @@ mod tests {
             title: None,
             prompt: "?".into(),
             points: 4.0,
+            pool: None,
             kind: QuestionKind::MultipleChoice(MultipleChoice { options, multiple, shuffle: false, scoring }),
         }
     }

@@ -7,7 +7,12 @@ export type SessionSnapshot = { join_code: string, exam_title: string, course?: 
 /**
  * Time left for students without extra time.
  */
-remaining_ms?: number, started_at?: number, questions: Array<QuestionSummary>, students: Array<StudentSummary>, 
+remaining_ms?: number, started_at?: number, questions: Array<QuestionSummary>, 
+/**
+ * How many questions each student gets: fewer than `questions` when the
+ * exam has question pools.
+ */
+questions_per_student: number, students: Array<StudentSummary>, 
 /**
  * Addresses students on the same network can reach directly.
  */

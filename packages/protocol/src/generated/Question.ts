@@ -13,4 +13,9 @@ id: string, title?: string,
 /**
  * Markdown. Fenced code blocks are syntax-highlighted for the student.
  */
-prompt: string, points: number, } & ({ "type": "multiple_choice" } & MultipleChoice | { "type": "true_false" } & TrueFalse | { "type": "short_answer" } & ShortAnswer | { "type": "long_answer" } & LongAnswer | { "type": "code" } & CodeQuestion);
+prompt: string, points: number, 
+/**
+ * The [`QuestionPool`] this question belongs to, if any. A pooled
+ * question is only given to the students it is picked for.
+ */
+pool?: string, } & ({ "type": "multiple_choice" } & MultipleChoice | { "type": "true_false" } & TrueFalse | { "type": "short_answer" } & ShortAnswer | { "type": "long_answer" } & LongAnswer | { "type": "code" } & CodeQuestion);

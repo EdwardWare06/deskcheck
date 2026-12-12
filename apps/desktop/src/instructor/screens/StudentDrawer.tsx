@@ -10,6 +10,7 @@ import type {
 } from "@deskcheck/protocol";
 import { Button, Dialog, Dot, Icon, Tag, cx, formatCountdown, pluralize } from "@deskcheck/ui";
 import { STATUS } from "./status";
+import { ReplayButton, ReplayDialog, type ReplayTarget } from "./Replay";
 
 const POLL_MS = 3000;
 const OS_NAMES: Record<string, string> = { macos: "macOS", windows: "Windows", linux: "Linux" };
@@ -19,6 +20,7 @@ export function StudentDrawer({
   questions,
   phase,
   version,
+  sessionId,
   load,
   onCommand,
   onClose,
@@ -28,6 +30,7 @@ export function StudentDrawer({
   phase: HostPhase;
   /** Bumped when the host reports new timeline entries or messages for this student. */
   version: number;
+  sessionId: string;
   load(key: string): Promise<StudentDetail | null>;
   /** Absent for a session that is over and read back from disk: nothing can be changed. */
   onCommand?: (cmd: HostCommand) => Promise<void>;
@@ -41,6 +44,7 @@ export function StudentDrawer({
   const [reply, setReply] = useState("");
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [extra, setExtra] = useState(5);
+  const [replaying, setReplaying] = useState<ReplayTarget | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -58,7 +62,8 @@ export function StudentDrawer({
   }, [s.key, version, load, readOnly]);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    // Escape in an open dialog closes the dialog, not the drawer.
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !document.querySelector("dialog[open]") && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
@@ -147,7 +152,13 @@ export function StudentDrawer({
         ) : tab === "activity" ? (
           <Timeline entries={detail.timeline} />
         ) : tab === "answers" ? (
-          <Answers questions={questions} detail={detail} />
+          <Answers
+            questions={questions}
+            detail={detail}
+            onReplay={(questionId, questionLabel, file) =>
+              setReplaying({ studentKey: s.key, studentName: s.name, questionId, questionLabel, file })
+            }
+          />
         ) : (
           <Messages
             detail={detail}
@@ -199,6 +210,8 @@ export function StudentDrawer({
           )}
         </footer>
       )}
+
+      <ReplayDialog sessionId={sessionId} target={replaying} onClose={() => setReplaying(null)} />
 
       <Dialog
         open={confirmRemove}
@@ -267,30 +280,51 @@ function Timeline({ entries }: { entries: TimelineEntry[] }) {
   );
 }
 
-function Answers({ questions, detail }: { questions: QuestionSummary[]; detail: StudentDetail }) {
+function Answers({
+  questions,
+  detail,
+  onReplay,
+}: {
+  questions: QuestionSummary[];
+  detail: StudentDetail;
+  /** `file` is the code file, or "" for a written answer. */
+  onReplay(questionId: string, questionLabel: string, file: string): void;
+}) {
   if (questions.length === 0) return <p className="muted">No questions.</p>;
+  // Numbered as in the exam and the results, even when pools leave some out.
+  const given = questions.map((q, i) => ({ q, number: i + 1 })).filter(({ q }) => detail.questions.includes(q.id));
+  const notGiven = questions.length - given.length;
   return (
-    <ol className="answers">
-      {questions.map((q, i) => {
-        const a = detail.answers.find((x) => x.question_id === q.id)?.answer;
-        return (
-          <li key={q.id} className="answers__item">
-            <div className="answers__q">
-              <span className="answers__num">{i + 1}</span>
-              <span>{q.title ?? `Question ${i + 1}`}</span>
-              {detail.summary.current_question === q.id && detail.summary.status === "working" && (
-                <Tag tone="accent">Viewing now</Tag>
-              )}
-            </div>
-            <AnswerView answer={a} />
-          </li>
-        );
-      })}
-    </ol>
+    <>
+      {notGiven > 0 && (
+        <p className="muted small">
+          {pluralize(notGiven, "question")} from question pools {notGiven === 1 ? "wasn't" : "weren't"} given to this
+          student.
+        </p>
+      )}
+      <ol className="answers">
+        {given.map(({ q, number }) => {
+          const a = detail.answers.find((x) => x.question_id === q.id)?.answer;
+          const label = q.title ?? `Question ${number}`;
+          return (
+            <li key={q.id} className="answers__item">
+              <div className="answers__q">
+                <span className="answers__num">{number}</span>
+                <span>{label}</span>
+                {detail.summary.current_question === q.id && detail.summary.status === "working" && (
+                  <Tag tone="accent">Viewing now</Tag>
+                )}
+              </div>
+              <AnswerView answer={a} onReplay={(file) => onReplay(q.id, label, file)} />
+            </li>
+          );
+        })}
+      </ol>
+    </>
   );
 }
 
-function AnswerView({ answer }: { answer: Answer | undefined }) {
+function AnswerView({ answer, onReplay }: { answer: Answer | undefined; onReplay(file: string): void }) {
   if (!answer) return <p className="muted small">Not answered</p>;
   switch (answer.type) {
     case "choice":
@@ -303,7 +337,10 @@ function AnswerView({ answer }: { answer: Answer | undefined }) {
       return <p>{answer.value ? "True" : "False"}</p>;
     case "text":
       return answer.text.trim() ? (
-        <p className="answers__text dk-selectable">{answer.text}</p>
+        <>
+          <p className="answers__text dk-selectable">{answer.text}</p>
+          <ReplayButton label="Replay how this answer was written" onClick={() => onReplay("")} />
+        </>
       ) : (
         <p className="muted small">Not answered</p>
       );
@@ -312,7 +349,10 @@ function AnswerView({ answer }: { answer: Answer | undefined }) {
         <div>
           {answer.files.map((f) => (
             <div key={f.name} className="answers__file">
-              <div className="mono small muted">{f.name}</div>
+              <div className="replay-file">
+                <span className="mono small muted">{f.name}</span>
+                <ReplayButton label={`Replay how ${f.name} was written`} onClick={() => onReplay(f.name)} />
+              </div>
               <pre className="answers__code dk-selectable">{f.content || " "}</pre>
             </div>
           ))}

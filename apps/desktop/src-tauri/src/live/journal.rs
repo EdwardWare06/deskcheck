@@ -19,6 +19,9 @@ pub struct SavedSession {
     pub student_id: String,
     /// Last address the host was reached at.
     pub address: Option<String>,
+    /// A relay the student typed, kept for rejoining after a restart.
+    #[serde(default)]
+    pub relay: Option<String>,
     pub token: Option<String>,
     pub exam_title: Option<String>,
     /// The exam had started when we last heard from the host.
@@ -140,6 +143,7 @@ mod tests {
             name: "Ada".into(),
             student_id: "a1".into(),
             address: Some("10.0.0.5:47820".into()),
+            relay: None,
             token: Some("t".into()),
             exam_title: None,
             started: true,

@@ -1,5 +1,7 @@
 import { useState } from "react";
-import { Icon, Segmented, cx, useTheme, type ThemePreference } from "@deskcheck/ui";
+import { Button, Icon, Segmented, cx, useTheme, type ThemePreference } from "@deskcheck/ui";
+import { UpdatePrompt } from "../../updates/UpdatePrompt";
+import { checkForUpdates, useUpdates } from "../../updates/updater";
 import { examsResource, sessionsResource, useResource } from "../data";
 import { useWorkspace, type Page } from "../workspace";
 
@@ -63,6 +65,7 @@ export function Sidebar({ page, onSwitchRole }: { page: Page | null; onSwitchRol
 
       <div className="sidebar__spacer" />
 
+      <UpdatePrompt placement="inline" />
       {appearanceOpen && <AppearancePanel />}
       <div className="sidebar__foot">
         <button
@@ -85,6 +88,8 @@ export function Sidebar({ page, onSwitchRole }: { page: Page | null; onSwitchRol
 
 export function AppearancePanel() {
   const [theme, setTheme] = useTheme();
+  const updates = useUpdates();
+  const checking = updates.state.kind === "checking" || updates.state.kind === "downloading";
   return (
     <div className="appearance">
       <span className="dk-kicker">Theme</span>
@@ -98,6 +103,16 @@ export function AppearancePanel() {
           { value: "dark", label: "Dark" },
         ]}
       />
+      <span className="dk-kicker">Updates</span>
+      <Button
+        size="sm"
+        icon="sync"
+        disabled={updates.busy || checking}
+        title={updates.busy ? "Not available while an exam is live or a preview is open" : undefined}
+        onClick={() => void checkForUpdates(true)}
+      >
+        Check for updates
+      </Button>
     </div>
   );
 }

@@ -79,6 +79,7 @@ export function PastSession({ record }: { record: SessionRecord }) {
           questions={snap.questions}
           phase={snap.phase}
           version={0}
+          sessionId={record.id}
           load={loadDetail}
           onClose={() => setSelected(null)}
         />

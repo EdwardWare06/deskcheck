@@ -129,7 +129,8 @@ pub struct JournalEntry {
 pub enum JournalBody {
     /// The full current answer to a question. Last one wins.
     Answer { question_id: String, answer: Answer },
-    /// Fine-grained edits to one file of a code question, for replay.
+    /// Fine-grained edits, for the instructor's replay: to one file of a code
+    /// question, or to a written answer (`file` empty).
     Edits { question_id: String, file: String, changes: Vec<TextChange> },
     /// The student opened a question.
     Navigate { question_id: String },

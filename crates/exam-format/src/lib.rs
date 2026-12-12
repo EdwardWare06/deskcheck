@@ -3,12 +3,14 @@
 //! - [`parse_exam`] / [`to_toml`]: read and write `.deskcheck.toml` files.
 //! - [`validate`]: the rules every exam must satisfy.
 //! - [`student_view`]: the redacted exam that is sent to a student.
+//! - [`pools`]: questions of which each student gets only some.
 //! - [`auto_grade`]: grading for objective questions.
 
 pub mod file;
 pub mod grading;
 pub mod languages;
 pub mod model;
+pub mod pools;
 mod shuffle;
 pub mod student;
 pub mod validate;

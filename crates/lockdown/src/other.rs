@@ -1,4 +1,4 @@
-//! Platforms without a lockdown implementation yet (Linux).
+//! Platforms without a lockdown implementation (the BSDs and other Unixes).
 //!
 //! Focus changes are still tracked by the caller, so absences are reported;
 //! there is just no foreground-app or input information, and no prevention.
@@ -29,7 +29,7 @@ pub fn foreground_app() -> Option<String> {
 pub fn engage(_window: NativeWindow) -> LockdownReport {
     LockdownReport {
         active: Vec::new(),
-        degraded: vec!["Lockdown is not available on Linux yet; focus changes are still recorded".into()],
+        degraded: vec!["Lockdown is not available on this system; focus changes are still recorded".into()],
     }
 }
 

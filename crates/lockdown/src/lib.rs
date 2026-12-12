@@ -4,7 +4,8 @@
 //!
 //! 1. **Prevent**: keep the student in the exam (kiosk presentation on macOS,
 //!    swallowed system shortcuts on Windows, screen-capture exclusion, a clean
-//!    clipboard).
+//!    clipboard). Linux has only the window manager's fullscreen; see
+//!    `linux.rs` for what X11 and Wayland allow.
 //! 2. **Detect**: when prevention is incomplete, notice what happened (focus
 //!    left the exam, input while away, a second display, a blocked app).
 //! 3. **Report**: hand raw [`IntegrityEvent`]s to the caller. Judging them is
@@ -25,12 +26,18 @@ mod absence;
 mod macos;
 #[cfg(windows)]
 mod windows;
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(any(target_os = "linux", test))]
+mod linux_session;
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 mod other;
 
+#[cfg(target_os = "linux")]
+use linux as platform;
 #[cfg(target_os = "macos")]
 use macos as platform;
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 use other as platform;
 #[cfg(windows)]
 use windows as platform;

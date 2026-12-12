@@ -1,0 +1,60 @@
+/* Errors from the last run, each a link to its line. */
+.dk-problems {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  border: 1px solid var(--dk-border);
+  border-radius: var(--dk-radius);
+}
+
+.dk-problems li + li {
+  border-top: 1px solid var(--dk-border);
+}
+
+.dk-problems__item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  background: none;
+  color: var(--dk-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dk-problems__item:hover {
+  background: var(--dk-bg-hover);
+}
+
+.dk-problems__item:focus-visible {
+  outline: 1px solid var(--dk-accent);
+  outline-offset: -1px;
+}
+
+.dk-problems__item .codicon {
+  flex: none;
+  transform: translateY(2px);
+}
+
+.dk-problems__icon--error {
+  color: var(--dk-danger);
+}
+
+.dk-problems__icon--warning {
+  color: var(--dk-warn);
+}
+
+.dk-problems__where {
+  flex: none;
+  font-family: var(--dk-font-mono);
+  font-size: var(--dk-text-sm);
+  color: var(--dk-text-muted);
+}
+
+.dk-problems__message {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

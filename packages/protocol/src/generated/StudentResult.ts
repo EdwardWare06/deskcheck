@@ -8,13 +8,19 @@ export type StudentResult = { key: string, name: string, student_id: string, sta
  */
 points: number, 
 /**
+ * What this student's questions are worth. The same for everyone unless
+ * the exam has pools whose questions are worth different points.
+ */
+total_points: number, 
+/**
  * Questions with no points yet (waiting for the instructor).
  */
 ungraded: number, flags: number, notices: number, 
 /**
- * One per question, in exam order: the automatic grade.
+ * One per question, in exam order: the automatic grade, or `None` for a
+ * question this student wasn't given (from a question pool).
  */
-outcomes: Array<GradeOutcome>, 
+outcomes: Array<GradeOutcome | null>, 
 /**
  * One per question, in exam order: the points that count, if graded yet.
  */

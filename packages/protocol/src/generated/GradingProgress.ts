@@ -9,7 +9,7 @@ export type GradingProgress = { question_id: string, title?: string,
  */
 graded: number, 
 /**
- * Students who count: everyone except removed students.
+ * Students who count: everyone given this question, except removed students.
  */
 students: number, 
 /**

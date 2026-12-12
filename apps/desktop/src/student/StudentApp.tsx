@@ -8,6 +8,8 @@ import { PracticeIntro } from "./screens/PracticeIntro";
 import { PracticeResultsScreen } from "./screens/PracticeResults";
 import { LiveExam } from "./screens/LiveExam";
 import { api } from "./tauri";
+import { UpdatePrompt } from "../updates/UpdatePrompt";
+import { checkForUpdates, useUpdateChecks } from "../updates/updater";
 
 type Screen =
   | { kind: "home"; error?: string }
@@ -21,6 +23,10 @@ export function StudentApp({ onSwitchRole }: { onSwitchRole(): void }) {
   const [themePref, setThemePref, theme] = useTheme();
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [resume, setResume] = useState<ResumeInfo | null>(null);
+
+  // Updates are only offered from the screens around an exam, never during
+  // one, and not while an interrupted exam is waiting to be resumed.
+  useUpdateChecks(screen.kind === "practice" || screen.kind === "live" || resume !== null);
 
   useEffect(() => {
     api.appInfo().then(setInfo, () => {});
@@ -90,6 +96,12 @@ export function StudentApp({ onSwitchRole }: { onSwitchRole(): void }) {
             })),
             "separator" as const,
             {
+              label: "Check for updates",
+              icon: "sync",
+              disabled: screen.kind !== "home",
+              onSelect: () => void checkForUpdates(true),
+            },
+            {
               label: "Switch to instructor mode",
               icon: "mortar-board",
               hint: "For teachers: write and host exams on this computer",
@@ -132,6 +144,7 @@ export function StudentApp({ onSwitchRole }: { onSwitchRole(): void }) {
       <footer className="app-footer muted small">
         <span>{info ? `Deskcheck ${info.version} · ${info.platform.os_version}` : " "}</span>
       </footer>
+      <UpdatePrompt />
     </div>
   );
 }

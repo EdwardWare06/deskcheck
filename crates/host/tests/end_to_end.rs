@@ -62,6 +62,7 @@ async fn a_student_takes_an_exam_over_the_network() {
         advertise: false,
         roster: None,
         runner: None,
+        relay: None,
     })
     .await
     .unwrap();
@@ -156,6 +157,7 @@ async fn forty_students_join_at_once() {
         advertise: false,
         roster: None,
         runner: None,
+        relay: None,
     })
     .await
     .unwrap();
@@ -215,6 +217,7 @@ async fn a_stopped_session_can_be_read_back() {
         advertise: false,
         roster: None,
         runner: None,
+        relay: None,
     })
     .await
     .unwrap();
@@ -271,6 +274,7 @@ async fn closing_a_session_submits_everyone() {
         advertise: false,
         roster: None,
         runner: None,
+        relay: None,
     };
 
     // Ended a moment ago, then closed: the offline student is submitted.
@@ -337,6 +341,7 @@ async fn students_run_code_while_the_exam_is_running() {
         advertise: false,
         roster: None,
         runner: Some(std::sync::Arc::new(EchoRunner)),
+        relay: None,
     })
     .await
     .unwrap();
@@ -374,4 +379,58 @@ async fn students_run_code_while_the_exam_is_running() {
     // Only code questions run.
     send(&mut ws, &run(4, "complexity")).await;
     assert!(matches!(recv_until(&mut ws, result_of(4)).await, RunResult::Unavailable { .. }));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn students_join_through_the_relay() {
+    use deskcheck_host::{RelayConfig, RelayStatus};
+    use deskcheck_relay::client;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let relay = format!("http://{}", listener.local_addr().unwrap());
+    let router = deskcheck_relay::server::router(deskcheck_relay::server::Config::default());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    let dir = tempfile::tempdir().unwrap();
+    let host = start(HostConfig {
+        session_dir: dir.path().to_owned(),
+        exam: Some(parse_exam(SAMPLE_EXAM).unwrap().exam),
+        instructor: "Dr. Hopper".into(),
+        port: 0,
+        advertise: false,
+        roster: None,
+        runner: None,
+        relay: Some(RelayConfig { address: relay.clone(), key: "0123456789abcdef0123456789abcdef".into(), token: None }),
+    })
+    .await
+    .unwrap();
+    for _ in 0..50 {
+        if host.relay_status() == RelayStatus::Connected {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(host.relay_status(), RelayStatus::Connected);
+
+    let client::SecureLink { mut sink, mut stream } = client::join(&relay, host.join_code()).await.expect("joins");
+    let mut next = async || -> HostMessage {
+        let text = tokio::time::timeout(Duration::from_secs(5), stream.next()).await.unwrap().unwrap().unwrap();
+        decode(&text).unwrap()
+    };
+    sink.send(encode(&hello("Ada", "a1", None))).await.unwrap();
+    loop {
+        if let HostMessage::Welcome { session, .. } = next().await {
+            assert_eq!(session.instructor, "Dr. Hopper");
+            break;
+        }
+    }
+    host.command(Command::Start).await.unwrap().unwrap();
+    loop {
+        if let HostMessage::Exam { exam, .. } = next().await {
+            assert_eq!(exam.questions.len(), 7);
+            break;
+        }
+    }
+    let snapshot = host.snapshot().await.unwrap();
+    assert_eq!(snapshot.students.len(), 1);
 }

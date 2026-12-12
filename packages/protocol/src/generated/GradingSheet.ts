@@ -3,6 +3,7 @@ import type { GradingEntry } from "./GradingEntry";
 import type { Question } from "./Question";
 
 /**
- * Everything needed to grade one question across the class.
+ * Everything needed to grade one question across the class: the students
+ * who were given it.
  */
 export type GradingSheet = { question: Question, number: number, entries: Array<GradingEntry>, };

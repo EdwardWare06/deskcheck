@@ -1,0 +1,169 @@
+/* Edit replay (student drawer) ------------------------------------------------------- */
+
+.replay {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dk-space-3);
+}
+.replay__note {
+  margin: 0;
+}
+
+.replay__text {
+  height: min(52vh, 480px);
+  margin: 0;
+  padding: 12px 14px;
+  overflow: auto;
+  border: 1px solid var(--dk-border);
+  border-radius: var(--dk-radius);
+  background: var(--dk-bg-subtle);
+  font-family: var(--dk-font-mono);
+  font-size: 13px;
+  line-height: 1.55;
+  tab-size: 4;
+}
+.replay__text--prose {
+  font-family: var(--dk-font-ui);
+  font-size: var(--dk-text-md);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.replay__text--empty {
+  color: var(--dk-text-faint);
+}
+.replay__changed {
+  border-radius: 2px;
+  background: var(--dk-accent-soft);
+  color: inherit;
+  box-shadow: 0 0 0 1px var(--dk-accent-soft);
+}
+
+/* The markers sit above the slider, inset by roughly the thumb's radius so a
+   marker lines up with the thumb at the same position. */
+.replay__timeline {
+  position: relative;
+  padding-top: 16px;
+}
+.replay__markers {
+  position: absolute;
+  top: 0;
+  right: 8px;
+  left: 8px;
+  height: 12px;
+}
+.replay__marker {
+  position: absolute;
+  top: 0;
+  width: 3px;
+  height: 12px;
+  margin-left: -1.5px;
+  padding: 0;
+  border: 0;
+  border-radius: 1px;
+  background: var(--dk-text-faint);
+  cursor: pointer;
+}
+.replay__marker--away {
+  top: 2px;
+  width: 8px;
+  height: 8px;
+  margin-left: -4px;
+  border-radius: 50%;
+}
+.replay__marker--danger {
+  background: var(--dk-danger);
+}
+.replay__marker--warn {
+  background: var(--dk-warn);
+}
+.replay__marker--info {
+  background: var(--dk-border-strong);
+}
+.replay__marker--muted {
+  background: var(--dk-text-faint);
+}
+.replay__marker:hover,
+.replay__marker:focus-visible {
+  outline: 2px solid var(--dk-focus);
+  outline-offset: 1px;
+}
+.replay__slider {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--dk-accent);
+}
+
+.replay__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dk-space-2);
+}
+.replay__speed {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: var(--dk-space-2);
+}
+.replay__speed select {
+  width: 72px;
+}
+.replay__where {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  margin-left: auto;
+}
+
+.replay__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dk-space-2) var(--dk-space-4);
+}
+.replay__key {
+  display: inline-block;
+  vertical-align: -1px;
+  background: var(--dk-danger);
+}
+.replay__key--large {
+  width: 3px;
+  height: 11px;
+  border-radius: 1px;
+}
+.replay__key--away {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.replay__key--warn {
+  background: var(--dk-warn);
+}
+
+/* The button that opens a replay, next to an answer in the drawer. */
+.replay-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border: 0;
+  border-radius: var(--dk-radius-sm);
+  background: none;
+  color: var(--dk-link);
+  font: inherit;
+  font-size: var(--dk-text-sm);
+  cursor: pointer;
+}
+.replay-open:hover {
+  background: var(--dk-bg-hover);
+}
+.replay-open:focus-visible {
+  outline: 2px solid var(--dk-focus);
+  outline-offset: 1px;
+}
+.replay-file {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}

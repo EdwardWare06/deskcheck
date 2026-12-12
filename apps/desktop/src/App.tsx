@@ -2,6 +2,8 @@ import { useState } from "react";
 import { Icon, useTheme } from "@deskcheck/ui";
 import { StudentApp } from "./student/StudentApp";
 import { InstructorApp } from "./instructor/InstructorApp";
+import { UpdatePrompt } from "./updates/UpdatePrompt";
+import { useUpdateChecks } from "./updates/updater";
 
 type Role = "student" | "instructor";
 const ROLE_KEY = "deskcheck.role";
@@ -32,6 +34,7 @@ export function App() {
 function RolePicker({ onPick }: { onPick(role: Role): void }) {
   // Applies the saved theme before either mode loads.
   useTheme();
+  useUpdateChecks(false);
   return (
     <main className="role-picker">
       <div className="role-picker__inner">
@@ -54,6 +57,7 @@ function RolePicker({ onPick }: { onPick(role: Role): void }) {
         </div>
         <p className="muted small">You can switch modes later.</p>
       </div>
+      <UpdatePrompt />
     </main>
   );
 }

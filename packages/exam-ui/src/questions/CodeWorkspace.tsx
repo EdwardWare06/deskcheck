@@ -9,7 +9,9 @@ import type {
   TextChange,
 } from "@deskcheck/protocol";
 import { Button, Icon, Kbd, cx } from "@deskcheck/ui";
-import { CodeEditor } from "../editor/CodeEditor";
+import { CodeEditor, markRunDiagnostics } from "../editor/CodeEditor";
+import { parseDiagnostics, type Diagnostic } from "../editor/diagnostics";
+import "./problems.css";
 import { Splitter } from "../Splitter";
 
 export interface CodeWorkspaceProps {
@@ -36,7 +38,7 @@ export interface CodeWorkspaceProps {
 type RunState =
   | { status: "idle" }
   | { status: "running"; startedAt: number }
-  | { status: "done"; result: RunResult; stdin: string; at: number }
+  | { status: "done"; result: RunResult; stdin: string; at: number; diagnostics: Diagnostic[] }
   | { status: "error"; message: string };
 
 const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
@@ -48,6 +50,7 @@ export function CodeWorkspace(props: CodeWorkspaceProps) {
   const [panelTab, setPanelTab] = useState<"input" | "output">("input");
   const [stdin, setStdin] = useState(props.defaultStdin ?? props.examples[0]?.stdin ?? "");
   const [run, setRun] = useState<RunState>({ status: "idle" });
+  const [reveal, setReveal] = useState<{ line: number; column?: number }>();
 
   // Current contents of every editable file. Starts from the saved answer (if
   // any) and falls back to the starter code.
@@ -71,15 +74,24 @@ export function CodeWorkspace(props: CodeWorkspaceProps) {
     if (!props.allowRun || run.status === "running") return;
     const map = contents.current!;
     const all: FileContent[] = files.map((f) => ({ name: f.name, content: map.get(f.name) ?? f.content }));
+    const names = files.map((f) => f.name);
+    markRunDiagnostics(questionId, names, []);
     setRun({ status: "running", startedAt: Date.now() });
     setPanelTab("output");
     try {
       const result = await props.onRun(all, stdin);
-      setRun({ status: "done", result, stdin, at: Date.now() });
+      const diagnostics = parseDiagnostics(problemOutput(result), names);
+      markRunDiagnostics(questionId, names, diagnostics);
+      setRun({ status: "done", result, stdin, at: Date.now(), diagnostics });
     } catch (e) {
       setRun({ status: "error", message: e instanceof Error ? e.message : String(e) });
     }
-  }, [files, props.allowRun, props.onRun, run.status, stdin]);
+  }, [files, questionId, props.allowRun, props.onRun, run.status, stdin]);
+
+  const showProblem = useCallback((d: Diagnostic) => {
+    setActiveFile(d.file);
+    setReveal({ line: d.line, column: d.column });
+  }, []);
 
   if (!file) return null;
 
@@ -133,6 +145,7 @@ export function CodeWorkspace(props: CodeWorkspaceProps) {
           onLargeInsertion={props.onLargeInsertion}
           onCursor={props.onCursor}
           onRun={doRun}
+          reveal={reveal}
         />
       </div>
 
@@ -181,7 +194,7 @@ export function CodeWorkspace(props: CodeWorkspaceProps) {
               }
             />
           ) : (
-            <OutputTab run={run} examples={props.examples} timeLimitMs={props.timeLimitMs} />
+            <OutputTab run={run} examples={props.examples} timeLimitMs={props.timeLimitMs} onProblem={showProblem} />
           )}
         </div>
       </div>
@@ -267,7 +280,44 @@ function sameOutput(expected: string, actual: string): boolean {
   return norm(expected) === norm(actual);
 }
 
-function OutputTab({ run, examples, timeLimitMs }: { run: RunState; examples: ExampleTest[]; timeLimitMs: number }) {
+/** The text a run's errors are read from: the compiler's output, or a crash's stderr. */
+function problemOutput(result: RunResult): string {
+  if (result.status === "compile_error") return result.output;
+  if (result.status === "finished" && result.exit_code !== 0) return result.stderr;
+  return "";
+}
+
+/** A run's errors, each a link to its line in the editor. */
+function ProblemList({ problems, onProblem }: { problems: Diagnostic[]; onProblem(d: Diagnostic): void }) {
+  if (problems.length === 0) return null;
+  return (
+    <ul className="dk-problems" aria-label="Problems">
+      {problems.map((d, i) => (
+        <li key={i}>
+          <button type="button" className="dk-problems__item" onClick={() => onProblem(d)}>
+            <Icon name={d.severity === "error" ? "error" : "warning"} className={`dk-problems__icon--${d.severity}`} />
+            <span className="dk-problems__where">
+              {d.file}:{d.line}
+            </span>
+            <span className="dk-problems__message">{d.message}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function OutputTab({
+  run,
+  examples,
+  timeLimitMs,
+  onProblem,
+}: {
+  run: RunState;
+  examples: ExampleTest[];
+  timeLimitMs: number;
+  onProblem(d: Diagnostic): void;
+}) {
   const matchingExample = useMemo(
     () => (run.status === "done" ? examples.find((e) => e.stdin === run.stdin) : undefined),
     [run, examples],
@@ -298,6 +348,7 @@ function OutputTab({ run, examples, timeLimitMs }: { run: RunState; examples: Ex
           <div className="dk-output-status dk-output-status--danger">
             <Icon name="error" /> Compilation failed
           </div>
+          <ProblemList problems={run.diagnostics} onProblem={onProblem} />
           <pre className="dk-output__text dk-output__text--error dk-selectable">{r.output}</pre>
         </div>
       );
@@ -332,6 +383,7 @@ function OutputTab({ run, examples, timeLimitMs }: { run: RunState; examples: Ex
           <pre className="dk-output__text dk-selectable">
             {r.stdout || <span className="dk-faint">(no output)</span>}
           </pre>
+          <ProblemList problems={run.diagnostics} onProblem={onProblem} />
           {r.stderr && <pre className="dk-output__text dk-output__text--stderr dk-selectable">{r.stderr}</pre>}
           {r.truncated && <div className="dk-panel__hint">Output was cut off at the size limit.</div>}
         </div>

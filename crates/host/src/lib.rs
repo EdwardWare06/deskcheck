@@ -4,6 +4,8 @@
 //! advertisement, and returns a [`HostHandle`] for the instructor UI.
 
 mod discovery;
+mod relay;
+mod replay;
 mod run;
 mod server;
 mod session;
@@ -20,6 +22,7 @@ use deskcheck_exam_format::Exam;
 use deskcheck_protocol::{JOIN_CODE_ALPHABET, JOIN_CODE_LENGTH};
 use tokio::sync::{broadcast, oneshot};
 
+pub use relay::{RelayConfig, RelayStatus};
 pub use run::CodeRunner;
 pub use session::{Command, GRACE_MS};
 pub use types::*;
@@ -44,6 +47,9 @@ pub struct HostConfig {
     pub roster: Option<Vec<String>>,
     /// Runs students' code when they press Run; `None` turns Run off.
     pub runner: Option<Arc<dyn CodeRunner>>,
+    /// Also accept students through this relay, for networks where they
+    /// can't reach this computer directly.
+    pub relay: Option<RelayConfig>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -64,6 +70,8 @@ pub struct HostHandle {
     join_code: String,
     port: u16,
     server: tokio::task::JoinHandle<()>,
+    relay: Option<tokio::task::JoinHandle<()>>,
+    relay_status: relay::SharedStatus,
     actor: Option<thread::JoinHandle<()>>,
     _advertisement: Option<discovery::Advertisement>,
 }
@@ -121,6 +129,12 @@ impl Archive {
 
     pub fn detail(&self, key: &str) -> Option<StudentDetail> {
         self.session.detail(key, now_ms())
+    }
+
+    /// How a student wrote one answer: `file` names the code file, or is
+    /// empty for a written answer.
+    pub fn replay(&self, key: &str, question_id: &str, file: &str) -> Option<EditReplay> {
+        self.session.replay(key, question_id, file)
     }
 
     /// Close a stopped session for good, submitting whatever students hadn't.
@@ -187,6 +201,8 @@ pub async fn start(config: HostConfig) -> Result<HostHandle, HostError> {
             protocol: deskcheck_protocol::PROTOCOL_VERSION,
         }),
     };
+    let relay_status: relay::SharedStatus = Arc::new(std::sync::Mutex::new(RelayStatus::Off));
+    let relay = config.relay.map(|r| relay::spawn(r, join_code.clone(), state.clone(), Arc::clone(&relay_status)));
     let app = server::router(state);
     let server = tokio::spawn(async move {
         if let Err(e) = axum::serve(listener, app).await {
@@ -207,7 +223,17 @@ pub async fn start(config: HostConfig) -> Result<HostHandle, HostError> {
     };
 
     tracing::info!(%join_code, port, "hosting exam");
-    Ok(HostHandle { inbox, events, join_code, port, server, actor: Some(actor), _advertisement: advertisement })
+    Ok(HostHandle {
+        inbox,
+        events,
+        join_code,
+        port,
+        server,
+        relay,
+        relay_status,
+        actor: Some(actor),
+        _advertisement: advertisement,
+    })
 }
 
 impl HostHandle {
@@ -217,6 +243,10 @@ impl HostHandle {
 
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    pub fn relay_status(&self) -> RelayStatus {
+        self.relay_status.lock().expect("relay status").clone()
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<HostEvent> {
@@ -241,6 +271,11 @@ impl HostHandle {
         self.ask(|reply| Input::Detail { key, reply }).await
     }
 
+    /// See [`Archive::replay`].
+    pub async fn replay(&self, key: String, question_id: String, file: String) -> Result<Option<EditReplay>, HostError> {
+        self.ask(|reply| Input::Replay { key, question_id, file, reply }).await
+    }
+
     /// Close the session for good before stopping: ends the exam if it's
     /// still going and submits every student who hasn't submitted.
     pub async fn close(&self) -> Result<(), HostError> {
@@ -257,6 +292,9 @@ impl Drop for HostHandle {
     fn drop(&mut self) {
         let _ = self.inbox.send(Input::Shutdown);
         self.server.abort();
+        if let Some(relay) = &self.relay {
+            relay.abort();
+        }
         if let Some(actor) = self.actor.take() {
             let _ = actor.join();
         }

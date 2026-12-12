@@ -93,6 +93,8 @@ pub fn practice_start(state: State<'_, PracticeState>, exam: Option<Exam>) -> Re
         }
         None => parse_exam(SAMPLE_EXAM).map_err(|e| e.to_string())?.exam,
     };
+    // A new seed each time, so practicing again shuffles again and draws
+    // different questions from any pools.
     let view = student_view(&exam, now_ms());
     *state.0.lock().expect("practice lock") = Some(Practice { exam, view: view.clone(), preview, timeline: Vec::new() });
     Ok(view)
@@ -111,7 +113,8 @@ pub async fn practice_run<R: Runtime>(
     let (question, preview) = {
         let slot = state.0.lock().expect("practice lock");
         let practice = slot.as_ref().ok_or("No practice exam is open.")?;
-        let question = practice.exam.questions.iter().find(|q| q.id == question_id).map(|q| q.kind.clone());
+        let given = practice.view.questions.iter().any(|q| q.id == question_id);
+        let question = practice.exam.question(&question_id).filter(|_| given).map(|q| q.kind.clone());
         (question, practice.preview)
     };
     let Some(QuestionKind::Code(question)) = question else {
@@ -192,7 +195,7 @@ pub fn practice_submit(
         receipt,
         points,
         auto_max,
-        total_max: practice.exam.total_points(),
+        total_max: practice.view.total_points,
         questions,
         timeline,
     })

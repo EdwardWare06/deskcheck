@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef } from "react";
-import type { Answer, StudentOption } from "@deskcheck/protocol";
+import type { Answer, StudentOption, TextChange } from "@deskcheck/protocol";
 import { Button, cx } from "@deskcheck/ui";
 import { guardClipboard } from "../clipboard";
 
@@ -89,15 +89,67 @@ export function TrueFalseAnswer({
   );
 }
 
-function usePasteGuard(onBlocked: (chars: number) => void) {
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code < 0xdc00;
+}
+
+function isLowSurrogate(code: number): boolean {
+  return code >= 0xdc00 && code < 0xe000;
+}
+
+/**
+ * The edit that turns `before` into `after`, as one replacement of whatever
+ * lies between their common start and common end. A text box reports only its
+ * new value, so this recovers what the code editor reports directly. Never
+ * cuts a character in two, so the inserted text is always valid on its own.
+ */
+export function textEdit(before: string, after: string, at: number): TextChange | null {
+  if (before === after) return null;
+  let prefix = 0;
+  const shorter = Math.min(before.length, after.length);
+  while (prefix < shorter && before.charCodeAt(prefix) === after.charCodeAt(prefix)) prefix++;
+  if (prefix > 0 && isHighSurrogate(after.charCodeAt(prefix - 1))) prefix--;
+  let suffix = 0;
+  while (
+    suffix < shorter - prefix &&
+    before.charCodeAt(before.length - 1 - suffix) === after.charCodeAt(after.length - 1 - suffix)
+  ) {
+    suffix++;
+  }
+  if (suffix > 0 && isLowSurrogate(after.charCodeAt(after.length - suffix))) suffix--;
+  return {
+    at,
+    offset: prefix,
+    deleted: before.length - prefix - suffix,
+    text: after.slice(prefix, after.length - suffix),
+  };
+}
+
+/**
+ * Refuses pastes from outside the exam, and turns each change of a text box's
+ * value into a `TextChange` for the instructor's replay.
+ */
+function useTextBox(onBlocked: (chars: number) => void, onEdits: ((changes: TextChange[]) => void) | undefined) {
   const ref = useRef<HTMLDivElement>(null);
   const latest = useRef(onBlocked);
   latest.current = onBlocked;
+  const internalPaste = useRef(false);
   useEffect(() => {
     if (!ref.current) return;
-    return guardClipboard(ref.current, { onBlocked: (n) => latest.current(n) });
+    return guardClipboard(ref.current, {
+      onBlocked: (n) => latest.current(n),
+      onInternalPaste: () => {
+        internalPaste.current = true;
+      },
+    });
   }, []);
-  return ref;
+  const recordEdit = (before: string, after: string) => {
+    const fromPaste = internalPaste.current;
+    internalPaste.current = false;
+    const change = textEdit(before, after, Date.now());
+    if (change && onEdits) onEdits([fromPaste ? { ...change, source: "internal_paste" } : change]);
+  };
+  return { ref, recordEdit };
 }
 
 /** Text inputs: no spell check or autocorrect, which would be help the exam did
@@ -112,15 +164,18 @@ const NO_ASSIST = {
 export function ShortTextAnswer({
   answer,
   onChange,
+  onEdits,
   onPasteBlocked,
   disabled,
 }: {
   answer: Answer | undefined;
   onChange(answer: Answer): void;
+  /** Each change to the text, for the instructor's replay. */
+  onEdits?(changes: TextChange[]): void;
   onPasteBlocked(chars: number): void;
   disabled?: boolean;
 }) {
-  const ref = usePasteGuard(onPasteBlocked);
+  const { ref, recordEdit } = useTextBox(onPasteBlocked, onEdits);
   const id = useId();
   const text = answer?.type === "text" ? answer.text : "";
   return (
@@ -133,7 +188,10 @@ export function ShortTextAnswer({
         className="dk-input dk-input--answer"
         value={text}
         disabled={disabled}
-        onChange={(e) => onChange({ type: "text", text: e.target.value })}
+        onChange={(e) => {
+          recordEdit(text, e.target.value);
+          onChange({ type: "text", text: e.target.value });
+        }}
         {...NO_ASSIST}
       />
     </div>
@@ -150,6 +208,7 @@ export function LongTextAnswer({
   minWords,
   maxWords,
   onChange,
+  onEdits,
   onPasteBlocked,
   disabled,
 }: {
@@ -157,10 +216,12 @@ export function LongTextAnswer({
   minWords?: number;
   maxWords?: number;
   onChange(answer: Answer): void;
+  /** Each change to the text, for the instructor's replay. */
+  onEdits?(changes: TextChange[]): void;
   onPasteBlocked(chars: number): void;
   disabled?: boolean;
 }) {
-  const ref = usePasteGuard(onPasteBlocked);
+  const { ref, recordEdit } = useTextBox(onPasteBlocked, onEdits);
   const id = useId();
   const countId = useId();
   const text = answer?.type === "text" ? answer.text : "";
@@ -184,7 +245,10 @@ export function LongTextAnswer({
         value={text}
         disabled={disabled}
         aria-describedby={countId}
-        onChange={(e) => onChange({ type: "text", text: e.target.value })}
+        onChange={(e) => {
+          recordEdit(text, e.target.value);
+          onChange({ type: "text", text: e.target.value });
+        }}
         {...NO_ASSIST}
       />
       <div id={countId} className={cx("dk-word-count", (over || (under && words > 0)) && "dk-word-count--warn")}>

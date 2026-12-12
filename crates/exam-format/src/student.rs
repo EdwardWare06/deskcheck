@@ -4,6 +4,8 @@
 //! model, so a field added to the model later is not leaked to students by
 //! accident: it has to be deliberately copied here.
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -90,15 +92,21 @@ pub struct ExampleTest {
     pub expected: String,
 }
 
-/// Build the view for one student. `seed` fixes the per-student shuffle so a
-/// student who reconnects sees the same order.
+/// Build the view for one student. `seed` fixes the per-student shuffle and
+/// the questions drawn from pools, so a student who reconnects sees the same
+/// exam. Questions the student wasn't given are not included at all.
 pub fn student_view(exam: &Exam, seed: u64) -> StudentExam {
+    let given: HashSet<&str> = exam.questions_for(seed).into_iter().map(|q| q.id.as_str()).collect();
     let mut questions: Vec<StudentQuestion> = exam
         .questions
         .iter()
         .enumerate()
+        .filter(|(_, q)| given.contains(q.id.as_str()))
+        // Seeded by position in the whole exam, so a question's option order
+        // doesn't depend on which other questions were picked.
         .map(|(i, q)| redact(q, &exam.settings.editor, seed.wrapping_add(i as u64 + 1)))
         .collect();
+    let total_points = questions.iter().map(|q| q.points).sum();
 
     if exam.settings.shuffle_questions {
         shuffle(&mut questions, seed);
@@ -109,7 +117,7 @@ pub fn student_view(exam: &Exam, seed: u64) -> StudentExam {
         course: exam.course.clone(),
         instructions: exam.instructions.clone(),
         duration_minutes: exam.duration_minutes,
-        total_points: exam.total_points(),
+        total_points,
         questions,
     }
 }

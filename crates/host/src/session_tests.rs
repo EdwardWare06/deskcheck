@@ -460,3 +460,103 @@ fn submit_waits_for_entries_still_in_flight() {
     });
     assert_eq!(receipt.expect("submitted after the entries arrived").answered, 1);
 }
+
+/// The sample exam with its first three questions in a pool, of which each
+/// student gets one.
+fn pooled_exam() -> Exam {
+    let mut exam = sample_exam();
+    exam.pools = vec![deskcheck_exam_format::QuestionPool { id: "warm-up".into(), pick: 1 }];
+    for q in &mut exam.questions[..3] {
+        q.pool = Some("warm-up".into());
+    }
+    exam
+}
+
+fn exam_of(msgs: &[HostMessage]) -> Vec<String> {
+    msgs.iter()
+        .find_map(|m| match m {
+            HostMessage::Exam { exam, .. } => Some(exam.questions.iter().map(|q| q.id.clone()).collect()),
+            _ => None,
+        })
+        .expect("exam sent")
+}
+
+#[test]
+fn pooled_questions_are_assigned_per_student_and_survive_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.sqlite");
+    let mut given = Vec::new();
+    {
+        let mut h = Harness::with_store(pooled_exam(), Store::open(&path).unwrap());
+        for i in 0..12 {
+            h.hello(i, &format!("Student {i}"), &format!("s{i}"), None);
+        }
+        h.command(Command::Start).unwrap();
+        assert_eq!(h.snapshot().questions_per_student, 5);
+        assert_eq!(h.snapshot().questions.len(), 7, "the instructor still sees every question");
+        for i in 0..12 {
+            let sent = exam_of(&h.drain(i));
+            assert_eq!(sent.len(), 5, "{sent:?}");
+            let key = h.student(&format!("s{i}")).key;
+            let detail = h.session.detail(&key, h.now).unwrap();
+            assert_eq!(detail.questions, sent, "the instructor sees what the student got");
+            given.push((key, sent));
+        }
+        let first_questions: std::collections::HashSet<_> = given.iter().map(|(_, q)| q[0].clone()).collect();
+        assert!(first_questions.len() > 1, "students should get different pool questions");
+    }
+
+    let (tx, _rx) = broadcast::channel(16);
+    let session = Session::restore(meta(), Store::open(&path).unwrap(), tx).unwrap();
+    for (key, sent) in &given {
+        assert_eq!(&session.detail(key, T0).unwrap().questions, sent, "same questions after a restart");
+    }
+}
+
+#[test]
+fn answers_to_questions_a_student_was_not_given_are_ignored() {
+    let mut h = Harness::new(pooled_exam());
+    h.hello(1, "Ada", "a1", None);
+    h.command(Command::Start).unwrap();
+    let sent = exam_of(&h.drain(1));
+    let not_given = pooled_exam().questions.into_iter().find(|q| !sent.contains(&q.id)).unwrap().id;
+    let true_ = |id: &str| JournalBody::Answer { question_id: id.into(), answer: Answer::Boolean { value: true } };
+
+    h.sync(1, vec![(1, true_(&not_given)), (2, answer("13"))]);
+    let key = h.student("a1").key;
+    let answers = h.session.student_answers(&key).unwrap();
+    assert!(!answers.contains_key(&not_given));
+    assert!(answers.contains_key("trace-output"));
+
+    h.send(1, ClientMessage::Submit { through_seq: 2 });
+    let receipt = h.drain(1).into_iter().find_map(|m| match m {
+        HostMessage::Submitted { receipt } => Some(receipt),
+        _ => None,
+    });
+    assert_eq!(receipt.map(|r| (r.answered, r.total)), Some((1, 5)), "out of this student's questions");
+}
+
+#[test]
+fn replay_comes_from_the_students_journal() {
+    let mut h = Harness::new(pooled_exam());
+    h.hello(1, "Ada", "a1", None);
+    h.command(Command::Start).unwrap();
+    let sent = exam_of(&h.drain(1));
+    let typed = |offset, text: &str| TextChange { at: T0, offset, deleted: 0, text: text.into(), source: None };
+    h.sync(
+        1,
+        vec![
+            (1, JournalBody::Edits { question_id: "trace-output".into(), file: String::new(), changes: vec![typed(0, "1")] }),
+            (2, JournalBody::Edits { question_id: "trace-output".into(), file: String::new(), changes: vec![typed(1, "3")] }),
+            (3, answer("13")),
+        ],
+    );
+    let key = h.student("a1").key;
+    let replay = h.session.replay(&key, "trace-output", "").expect("a replay");
+    assert!(replay.edits_recorded);
+    assert_eq!(replay.steps.iter().map(|s| s.text.as_str()).collect::<String>(), "13");
+
+    let not_given = pooled_exam().questions.into_iter().find(|q| !sent.contains(&q.id)).unwrap().id;
+    assert!(h.session.replay(&key, &not_given, "").is_none());
+    assert!(h.session.replay("nobody", "trace-output", "").is_none());
+}

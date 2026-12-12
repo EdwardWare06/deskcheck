@@ -7,6 +7,7 @@ mod integrity;
 mod live;
 mod practice;
 mod preflight;
+mod relay;
 
 use std::sync::Arc;
 
@@ -23,6 +24,10 @@ fn main() {
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        // Updates are checked from the web view, which keeps them off exam
+        // screens (src/updates). The feed and public key are in tauri.conf.json.
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             let handle = app.handle().clone();
             let sink: deskcheck_lockdown::EventSink = Arc::new(move |event| integrity::on_event(&handle, event));
@@ -82,10 +87,12 @@ fn main() {
             instructor::hosting::host_discard,
             instructor::hosting::host_results,
             instructor::hosting::host_environment,
+            instructor::hosting::host_relay_status,
             instructor::hosting::session_list,
             instructor::hosting::session_results,
             instructor::hosting::session_snapshot,
             instructor::hosting::session_detail,
+            instructor::hosting::session_replay,
             instructor::hosting::session_delete,
             instructor::grading::grading_sheet,
             instructor::grading::grading_progress,

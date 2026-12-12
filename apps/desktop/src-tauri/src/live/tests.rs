@@ -13,6 +13,10 @@ use super::client::{Client, Cmd, LinkState, LiveEvent};
 use super::journal::{LocalJournal, SavedSession};
 
 async fn host(dir: &Path, port: u16, new: bool) -> HostHandle {
+    host_with_relay(dir, port, new, None).await
+}
+
+async fn host_with_relay(dir: &Path, port: u16, new: bool, relay: Option<deskcheck_host::RelayConfig>) -> HostHandle {
     deskcheck_host::start(HostConfig {
         session_dir: dir.to_owned(),
         exam: new.then(|| parse_exam(SAMPLE_EXAM).unwrap().exam),
@@ -21,6 +25,7 @@ async fn host(dir: &Path, port: u16, new: bool) -> HostHandle {
         advertise: false,
         roster: None,
         runner: None,
+        relay,
     })
     .await
     .unwrap()
@@ -32,12 +37,17 @@ struct Student {
 }
 
 fn student(journal_path: &Path, code: &str, port: u16) -> Student {
+    student_via(journal_path, code, format!("127.0.0.1:{port}"), None)
+}
+
+fn student_via(journal_path: &Path, code: &str, address: String, relay: Option<String>) -> Student {
     let journal = LocalJournal::open(journal_path).unwrap();
     let session = journal.session().unwrap().unwrap_or(SavedSession {
         code: code.into(),
         name: "Grace".into(),
         student_id: "g1".into(),
         address: None,
+        relay: None,
         token: None,
         exam_title: None,
         started: false,
@@ -48,7 +58,7 @@ fn student(journal_path: &Path, code: &str, port: u16) -> Student {
     let emit = Arc::new(move |e: LiveEvent| {
         let _ = etx.send(e);
     });
-    let mut client = Client::new(emit, journal, session, Some(format!("127.0.0.1:{port}"))).without_mdns();
+    let mut client = Client::new(emit, journal, session, Some(address), relay).without_mdns();
     if resumed {
         client.note_restart();
     }
@@ -183,4 +193,32 @@ async fn work_done_while_the_host_is_down_arrives_when_it_returns() {
     let snapshot = second.snapshot().await.unwrap();
     assert_eq!(snapshot.students.len(), 1);
     assert_eq!(snapshot.students[0].answered, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn students_who_cant_reach_the_host_join_through_the_relay() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let relay = format!("http://{}", listener.local_addr().unwrap());
+    let router = deskcheck_relay::server::router(deskcheck_relay::server::Config::default());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    let dir = tempfile::tempdir().unwrap();
+    let config = deskcheck_host::RelayConfig { address: relay.clone(), key: "ab".repeat(16), token: None };
+    let host = host_with_relay(&dir.path().join("host"), 0, true, Some(config)).await;
+    while host.relay_status() != deskcheck_host::RelayStatus::Connected {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    // The address the student has doesn't answer (a network that keeps
+    // devices apart); only the relay gets through.
+    let unreachable = "127.0.0.1:9".to_owned();
+    let mut s = student_via(&dir.path().join("student.sqlite"), host.join_code(), unreachable, Some(relay));
+    s.wait(|e| matches!(e, LiveEvent::Host { message: HostMessage::Welcome { .. } }).then_some(())).await;
+
+    host.command(Command::Start).await.unwrap().unwrap();
+    s.wait(exam_saved).await;
+    s.journal(answer("13")).await;
+    s.saved().await;
+    let snapshot = host.snapshot().await.unwrap();
+    assert_eq!(snapshot.students[0].status, StudentStatus::Working);
 }

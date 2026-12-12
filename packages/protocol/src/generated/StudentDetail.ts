@@ -4,4 +4,9 @@ import type { QuestionAnswer } from "./QuestionAnswer";
 import type { StudentSummary } from "./StudentSummary";
 import type { TimelineEntry } from "./TimelineEntry";
 
-export type StudentDetail = { summary: StudentSummary, answers: Array<QuestionAnswer>, timeline: Array<TimelineEntry>, messages: Array<ChatMessage>, };
+export type StudentDetail = { summary: StudentSummary, 
+/**
+ * The questions this student was given, in exam order: every question,
+ * unless the exam has question pools.
+ */
+questions: Array<string>, answers: Array<QuestionAnswer>, timeline: Array<TimelineEntry>, messages: Array<ChatMessage>, };

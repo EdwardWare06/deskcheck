@@ -31,6 +31,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "createUpdaterArtifacts": true,
     "publisher": "Deskcheck contributors",
     "copyright": "Copyright (c) 2026 Deskcheck contributors",
     "category": "Education",
@@ -44,6 +45,15 @@
     "windows": {
       "webviewInstallMode": {
         "type": "downloadBootstrapper"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDc5RTM5M0RENEEwMDZGNDEKUldSQmJ3QkszWlBqZVhDUjNtZVdobUs5Z2FHMExiWlZWa3ZZcmFHWnVRU2lTRnUwajNaNzFXclMK",
+      "endpoints": ["https://github.com/EdwardWare06/deskcheck/releases/latest/download/latest.json"],
+      "windows": {
+        "installMode": "passive"
       }
     }
   }

@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  EditReplay,
   Exam,
   ExamDocument,
   ExamSummary,
@@ -11,6 +12,7 @@ import type {
   HostEnvironment,
   HostEvent,
   Language,
+  RelayStatus,
   ResultsTable,
   SessionRecord,
   SessionSnapshot,
@@ -51,10 +53,14 @@ export const instructorApi = {
   /** Why code can't be run on this computer, or null if it can. */
   runnerStatus: () => invoke<string | null>("runner_status"),
   hostEnvironment: () => invoke<HostEnvironment>("host_environment"),
+  hostRelayStatus: () => invoke<RelayStatus>("host_relay_status"),
   sessionList: () => invoke<SessionRecord[]>("session_list"),
   sessionResults: (sessionId: string) => invoke<ResultsTable>("session_results", { sessionId }),
   sessionSnapshot: (sessionId: string) => invoke<SessionSnapshot>("session_snapshot", { sessionId }),
   sessionDetail: (sessionId: string, key: string) => invoke<StudentDetail | null>("session_detail", { sessionId, key }),
+  /** How a student wrote one answer. `file` is empty for a written answer. */
+  sessionReplay: (sessionId: string, key: string, questionId: string, file: string) =>
+    invoke<EditReplay | null>("session_replay", { sessionId, key, questionId, file }),
   sessionDelete: (sessionId: string) => invoke<void>("session_delete", { sessionId }),
   saveCsv: (path: string, contents: string) => invoke<void>("save_csv", { path, contents }),
 };

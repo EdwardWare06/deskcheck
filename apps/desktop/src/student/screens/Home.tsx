@@ -156,7 +156,7 @@ export function Home({
                   autoComplete="off"
                   placeholder="10.0.4.12"
                   onChange={(e) => setAddress(e.target.value)}
-                  hint="Only needed if joining by code doesn't work on this network. Your instructor's screen shows it."
+                  hint="Only needed if joining by code doesn't work. Your instructor will give you the address of their computer or of a relay (https://…)."
                 />
               </details>
               {error && (

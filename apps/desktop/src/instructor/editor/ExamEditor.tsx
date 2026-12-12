@@ -4,6 +4,7 @@ import { Banner, Button, Dialog, Icon, Progress, cx, pluralize } from "@deskchec
 import { instructorApi } from "../api";
 import { pointsLabel } from "../workspace";
 import { MonacoField } from "./MonacoField";
+import { PoolField } from "./PoolField";
 import { QuestionForm } from "./QuestionForm";
 import { SettingsForm } from "./SettingsForm";
 import {
@@ -12,7 +13,13 @@ import {
   move,
   newQuestion,
   nextQuestionId,
+  poolDiagnostics,
   questionDiagnostics,
+  questionsPerStudent,
+  removeQuestion,
+  replaceQuestion,
+  setPoolPick,
+  studentPoints,
   type QuestionType,
 } from "./model";
 
@@ -165,7 +172,8 @@ export function ExamEditor({
   const errorCount = diagnostics.filter((d) => d.severity === "error").length + (doc.file_error ? 1 : 0);
   const formUsable = exam !== null && doc.complete;
   const blocked = errorCount > 0 || save.kind !== "saved";
-  const totalPoints = exam?.questions.reduce((n, q) => n + q.points, 0) ?? 0;
+  const totalPoints = exam ? studentPoints(exam) : 0;
+  const perStudent = exam ? questionsPerStudent(exam) : 0;
   const blockedReason =
     errorCount > 0 ? `Fix ${pluralize(errorCount, "problem")} first` : save.kind === "saving" ? "Saving…" : undefined;
 
@@ -190,7 +198,9 @@ export function ExamEditor({
           {exam && (
             <span className="editor__meta muted small">
               {exam.course && <>{exam.course} · </>}
-              {pluralize(exam.questions.length, "question")} · {pointsLabel(totalPoints)} · {exam.duration_minutes} min
+              {pluralize(exam.questions.length, "question")}
+              {perStudent < exam.questions.length && <>, {perStudent} per student</>} · {pointsLabel(totalPoints)} ·{" "}
+              {exam.duration_minutes} min
             </span>
           )}
           <SaveStatus state={save} />
@@ -293,7 +303,7 @@ export function ExamEditor({
           <nav className="qlist" aria-label="Questions">
             <ol className="qlist__items">
               {exam.questions.map((q, i) => {
-                const ds = questionDiagnostics(diagnostics, i);
+                const ds = [...questionDiagnostics(diagnostics, i), ...poolDiagnostics(diagnostics, q.pool)];
                 const hasError = ds.some((d) => d.severity === "error");
                 const type = QUESTION_TYPES.find((t) => t.type === q.type);
                 return (
@@ -309,6 +319,7 @@ export function ExamEditor({
                         <span className="qlist__title">{q.title || firstLine(q.prompt) || type?.label}</span>
                         <span className="qlist__meta">
                           {type?.label} · {pluralize(q.points, "pt")}
+                          {q.pool && <span className="pool-tag"> · Pool {q.pool}</span>}
                         </span>
                       </span>
                       {hasError && <Icon name="error" label="Has problems" className="danger" />}
@@ -379,7 +390,16 @@ export function ExamEditor({
                 languages={languages}
                 theme={theme}
                 diagnostics={questionDiagnostics(diagnostics, selected)}
-                onChange={(q) => edit({ ...exam, questions: exam.questions.map((x, i) => (i === selected ? q : x)) })}
+                onChange={(q) => edit(replaceQuestion(exam, selected, q))}
+                poolField={
+                  <PoolField
+                    exam={exam}
+                    question={question}
+                    diagnostics={poolDiagnostics(diagnostics, question.pool)}
+                    onPoolChange={(pool) => edit(replaceQuestion(exam, selected, { ...question, pool }))}
+                    onPickChange={(pick) => question.pool && edit(setPoolPick(exam, question.pool, pick))}
+                  />
+                }
               />
             ) : (
               <div className="editor__empty">
@@ -410,7 +430,7 @@ export function ExamEditor({
               variant="danger"
               onClick={() => {
                 if (exam && confirmDelete !== null) {
-                  edit({ ...exam, questions: exam.questions.filter((_, i) => i !== confirmDelete) });
+                  edit(removeQuestion(exam, confirmDelete));
                   setSelected(Math.max(0, confirmDelete - 1));
                 }
                 setConfirmDelete(null);

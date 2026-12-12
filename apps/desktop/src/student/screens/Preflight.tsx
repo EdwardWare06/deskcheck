@@ -35,8 +35,8 @@ function rows(p: Preflight): Row[] {
       ? { ok: true, title: "Lockdown is supported on this computer" }
       : {
           ok: false,
-          title: "Lockdown isn't available on this system yet",
-          detail: "You can still take exams here, but other apps can't be blocked on this system.",
+          title: "Full lockdown isn't available on this system",
+          detail: "You can still take exams here. Leaving the exam is recorded, but other apps can't be blocked.",
         },
   );
   return out;

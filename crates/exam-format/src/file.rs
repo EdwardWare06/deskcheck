@@ -5,6 +5,8 @@
 //! every problem in the file is reported at once with a path that names the
 //! question, rather than stopping at the first.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::languages;
@@ -91,6 +93,7 @@ fn read_exam(src: &str) -> Result<EditableExam, ExamFileError> {
                 blocked_apps: integrity.blocked_apps,
             },
         },
+        pools: raw.pools.into_iter().map(|(id, p)| QuestionPool { id, pick: p.pick }).collect(),
         questions,
     };
 
@@ -118,8 +121,17 @@ struct RawExam {
     duration_minutes: u32,
     #[serde(default)]
     settings: RawSettings,
+    /// `[pools.<id>]` tables. A map, so a pool can't be declared twice.
+    #[serde(default)]
+    pools: BTreeMap<String, RawPool>,
     #[serde(default)]
     questions: Vec<RawQuestion>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct RawPool {
+    pick: u32,
 }
 
 #[derive(Deserialize, Default)]
@@ -196,6 +208,7 @@ struct RawQuestion {
     title: Option<String>,
     prompt: String,
     points: Option<f64>,
+    pool: Option<String>,
     /// Everything else; interpreted according to `kind`.
     #[serde(flatten)]
     rest: toml::Table,
@@ -237,7 +250,14 @@ impl RawQuestion {
             }
         };
 
-        Ok(Question { id, title: self.title, prompt: self.prompt, points: self.points.unwrap_or(1.0), kind })
+        Ok(Question {
+            id,
+            title: self.title,
+            prompt: self.prompt,
+            points: self.points.unwrap_or(1.0),
+            pool: self.pool,
+            kind,
+        })
     }
 }
 
@@ -442,6 +462,8 @@ struct OutExam<'a> {
     instructions: Option<&'a str>,
     duration_minutes: u32,
     settings: OutSettings<'a>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pools: BTreeMap<&'a str, RawPool>,
     questions: Vec<OutQuestion<'a>>,
 }
 
@@ -460,6 +482,8 @@ struct OutQuestion<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     title: Option<&'a str>,
     points: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pool: Option<&'a str>,
     prompt: &'a str,
     #[serde(flatten)]
     body: OutBody<'a>,
@@ -518,6 +542,7 @@ impl<'a> From<&'a Exam> for OutExam<'a> {
                 editor: &exam.settings.editor,
                 integrity: &exam.settings.integrity,
             },
+            pools: exam.pools.iter().map(|p| (p.id.as_str(), RawPool { pick: p.pick })).collect(),
             questions: exam
                 .questions
                 .iter()
@@ -526,6 +551,7 @@ impl<'a> From<&'a Exam> for OutExam<'a> {
                     kind: q.kind.type_name(),
                     title: q.title.as_deref(),
                     points: q.points,
+                    pool: q.pool.as_deref(),
                     prompt: &q.prompt,
                     body: OutBody::from_kind(&q.kind, exam_editor),
                 })

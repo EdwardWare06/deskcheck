@@ -11,7 +11,7 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::response::{IntoResponse, Json};
 use axum::routing::get;
 use deskcheck_protocol::{ClientMessage, MAX_MESSAGE_BYTES, STUDENT_WS_PATH, decode, encode};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use serde::Serialize;
 use tokio::sync::mpsc;
 
@@ -49,42 +49,59 @@ async fn upgrade(ws: WebSocketUpgrade, State(state): State<ServerState>) -> impl
 }
 
 async fn connection(socket: WebSocket, state: ServerState) {
+    let (sink, stream) = socket.split();
+    let sink = sink.with(|text: String| async move { Ok::<_, axum::Error>(Message::Text(text.into())) });
+    // Binary frames are not part of the protocol; pings are answered by axum.
+    let stream = stream
+        .take_while(|frame| std::future::ready(matches!(frame, Ok(m) if !matches!(m, Message::Close(_)))))
+        .filter_map(|frame| async move {
+            match frame {
+                Ok(Message::Text(text)) => Some(text.as_str().to_owned()),
+                _ => None,
+            }
+        });
+    serve(state, sink, stream).await;
+}
+
+/// One student connection, however it arrived (directly, or through the
+/// relay): protocol messages as text, until `incoming` ends.
+pub(crate) async fn serve<S, R>(state: ServerState, sink: S, incoming: R)
+where
+    S: Sink<String> + Send + 'static,
+    R: Stream<Item = String>,
+{
     let conn = state.next_conn.fetch_add(1, Ordering::Relaxed);
     let (tx, mut rx) = mpsc::unbounded_channel::<Outgoing>();
     if state.inbox.send(Input::Connected { conn, tx }).is_err() {
         return;
     }
-    let (mut sink, mut stream) = socket.split();
 
     let writer = tokio::spawn(async move {
+        let mut sink = std::pin::pin!(sink);
         while let Some(out) = rx.recv().await {
             match out {
                 Outgoing::Message(msg) => {
-                    if sink.send(Message::Text(encode(&msg).into())).await.is_err() {
+                    if sink.send(encode(&msg)).await.is_err() {
                         break;
                     }
                 }
                 Outgoing::Close => {
-                    let _ = sink.send(Message::Close(None)).await;
+                    let _ = sink.close().await;
                     break;
                 }
             }
         }
     });
 
-    while let Some(Ok(frame)) = stream.next().await {
-        match frame {
-            Message::Text(text) => match decode::<ClientMessage>(text.as_str()) {
-                Ok(msg) => {
-                    if state.inbox.send(Input::Message { conn, msg }).is_err() {
-                        break;
-                    }
+    let mut incoming = std::pin::pin!(incoming);
+    while let Some(text) = incoming.next().await {
+        match decode::<ClientMessage>(&text) {
+            Ok(msg) => {
+                if state.inbox.send(Input::Message { conn, msg }).is_err() {
+                    break;
                 }
-                Err(e) => tracing::warn!(conn, error = %e, "dropped a malformed message"),
-            },
-            Message::Close(_) => break,
-            // Binary frames are not part of the protocol; pings are answered by axum.
-            _ => {}
+            }
+            Err(e) => tracing::warn!(conn, error = %e, "dropped a malformed message"),
         }
     }
 

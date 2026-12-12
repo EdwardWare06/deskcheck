@@ -110,9 +110,68 @@ pub(crate) fn validate_with_declared(exam: &Exam, declared_questions: usize) -> 
             }
             QuestionKind::Code(c) => validate_code(c, &path, &mut out),
         }
+        if let Some(pool) = &q.pool
+            && exam.pool(pool).is_none()
+        {
+            out.push(Diagnostic::error(
+                &path,
+                format!("pool `{pool}` is not defined; add a `[pools.{pool}]` table with `pick = 1` (or more)"),
+            ));
+        }
     }
 
+    validate_pools(exam, &mut out);
     out
+}
+
+fn validate_pools(exam: &Exam, out: &mut Vec<Diagnostic>) {
+    let mut seen = HashSet::new();
+    for pool in &exam.pools {
+        let path = format!("pools.{}", pool.id);
+        if !is_valid_id(&pool.id) {
+            out.push(Diagnostic::error(
+                &path,
+                "a pool's name may only contain letters, digits, `-` and `_`, and must not be empty",
+            ));
+        }
+        if !seen.insert(pool.id.as_str()) {
+            out.push(Diagnostic::error(&path, format!("another pool is already named `{}`", pool.id)));
+        }
+
+        let members: Vec<&Question> = exam.pool_questions(&pool.id).collect();
+        if members.is_empty() {
+            out.push(Diagnostic::error(
+                &path,
+                format!("no question is in this pool; add `pool = \"{}\"` to its questions", pool.id),
+            ));
+        } else if pool.pick == 0 {
+            out.push(Diagnostic::error(&path, "pick must be at least 1"));
+        } else if pool.pick as usize > members.len() {
+            out.push(Diagnostic::error(
+                &path,
+                format!("picks {}, but the pool has only {}", plural(pool.pick as usize, "question"), members.len()),
+            ));
+        }
+
+        let mut points: Vec<f64> = members.iter().map(|q| q.points).collect();
+        points.sort_by(f64::total_cmp);
+        points.dedup();
+        if points.len() > 1 {
+            let list: Vec<String> = points.iter().map(|p| p.to_string()).collect();
+            out.push(Diagnostic::warning(
+                &path,
+                format!(
+                    "the questions in this pool are worth different points ({}), so students who get different \
+                     questions can earn different totals; give them the same points",
+                    list.join(", ")
+                ),
+            ));
+        }
+    }
+}
+
+fn plural(n: usize, noun: &str) -> String {
+    if n == 1 { format!("1 {noun}") } else { format!("{n} {noun}s") }
 }
 
 fn is_valid_id(id: &str) -> bool {

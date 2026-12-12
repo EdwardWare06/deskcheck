@@ -46,6 +46,7 @@ async fn main() {
         advertise: true,
         roster: None,
         runner: None,
+        relay: None,
     })
     .await
     .expect("start hosting");

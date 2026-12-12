@@ -28,7 +28,21 @@ pub struct Exam {
     pub duration_minutes: u32,
     #[serde(default)]
     pub settings: ExamSettings,
+    /// Groups of interchangeable questions; see [`crate::pools`]. Empty for
+    /// an exam where everyone gets every question.
+    #[serde(default)]
+    pub pools: Vec<QuestionPool>,
     pub questions: Vec<Question>,
+}
+
+/// A set of interchangeable questions, of which each student gets `pick`.
+/// Questions join a pool by naming it in [`Question::pool`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct QuestionPool {
+    pub id: String,
+    /// How many of the pool's questions each student gets.
+    pub pick: u32,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
@@ -110,6 +124,11 @@ pub struct Question {
     /// Markdown. Fenced code blocks are syntax-highlighted for the student.
     pub prompt: String,
     pub points: f64,
+    /// The [`QuestionPool`] this question belongs to, if any. A pooled
+    /// question is only given to the students it is picked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pool: Option<String>,
     #[serde(flatten)]
     pub kind: QuestionKind,
 }
@@ -311,10 +330,6 @@ pub struct FileContent {
 }
 
 impl Exam {
-    pub fn total_points(&self) -> f64 {
-        self.questions.iter().map(|q| q.points).sum()
-    }
-
     pub fn question(&self, id: &str) -> Option<&Question> {
         self.questions.iter().find(|q| q.id == id)
     }

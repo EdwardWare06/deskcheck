@@ -1,0 +1,21 @@
+/* A strip under the question header, the width of the grading area. */
+.run-all {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 24px;
+  border-bottom: 1px solid var(--dk-border);
+  background: var(--dk-bg-subtle);
+}
+
+.run-all > .codicon {
+  color: var(--dk-text-muted);
+}
+
+.run-all__text {
+  flex: 1;
+  min-width: 0;
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+}

@@ -99,7 +99,18 @@ pub fn live_join<R: Runtime>(
 
     let journal = LocalJournal::open(&journal_path(&app)?).map_err(|e| format!("Couldn't open local storage: {e}"))?;
     let saved = journal.session().map_err(|e| e.to_string())?;
-    let manual_address = address.map(|a| a.trim().to_owned()).filter(|a| !a.is_empty());
+    let typed = address.map(|a| a.trim().to_owned()).filter(|a| !a.is_empty());
+    // A typed relay is used instead of this build's relay; anything else is
+    // the instructor's computer on the local network.
+    let (manual_address, typed_relay) = match typed {
+        Some(a) if crate::relay::is_relay_address(&a) => {
+            if deskcheck_relay::ws_base(&a).is_none() {
+                return Err("That relay address isn't valid. It looks like https://relay.example.edu.".into());
+            }
+            (None, Some(a))
+        }
+        other => (other, None),
+    };
     let (session, resumed) = match saved {
         Some(s) if s.code == code && same_student(&s.student_id, &student_id) => (s, true),
         _ => {
@@ -109,6 +120,7 @@ pub fn live_join<R: Runtime>(
                 name: name.trim().to_owned(),
                 student_id: student_id.trim().to_owned(),
                 address: manual_address.clone(),
+                relay: typed_relay.clone(),
                 token: None,
                 exam_title: None,
                 started: false,
@@ -124,7 +136,8 @@ pub fn live_join<R: Runtime>(
     let emit: client::Emitter = Arc::new(move |event: LiveEvent| {
         let _ = handle.emit("live-event", event);
     });
-    let mut client = Client::new(emit, journal, session, manual_address);
+    let relay = typed_relay.or_else(|| session.relay.clone()).or_else(crate::relay::address);
+    let mut client = Client::new(emit, journal, session, manual_address, relay);
     if restarted_mid_exam {
         client.note_restart();
     }

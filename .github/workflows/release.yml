@@ -1,10 +1,17 @@
-# Builds the installers and attaches them to a GitHub Release.
+# Builds the installers and attaches them to a GitHub Release, with the signed
+# update files and the update feed (latest.json) the app checks on launch.
 #
 # Runs when a release is published (not on pushes or tags), or by hand from the
 # Actions tab for an existing release. See docs/RELEASING.md.
 #
-#   macOS:   one universal .dmg (Apple Silicon + Intel)
-#   Windows: .msi and NSIS setup .exe (x64)
+#   macOS:   one universal .dmg (Apple Silicon + Intel), and its update archive
+#   Windows: .msi and NSIS setup .exe (x64), each with an update signature
+#   Linux:   .deb and .AppImage (x64), each with an update signature
+#   Then:    latest.json, which points the app at the files above
+#
+# Update files are signed with the updater key (repository secrets
+# TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD); the app
+# only installs updates signed by it. That is separate from code signing.
 #
 # Nothing is code-signed yet. The macOS app is ad-hoc signed (tauri.conf.json:
 # bundle > macOS > signingIdentity "-"), so it opens via System Settings >
@@ -46,6 +53,17 @@ jobs:
         with:
           ref: ${{ env.TAG }}
 
+      # Without the key every bundle job fails after its full build; say so now.
+      - name: Updater signing key is set
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ] || [ -z "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" ]; then
+            echo "::error::Add the TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD repository secrets. See docs/RELEASING.md."
+            exit 1
+          fi
+
       - uses: pnpm/action-setup@v6 # version comes from packageManager in package.json
         with:
           cache: true
@@ -76,6 +94,10 @@ jobs:
       - run: pnpm typecheck
 
       - run: pnpm format:check
+
+      - run: pnpm --filter @deskcheck/desktop test
+
+      - run: node --test scripts/updater-manifest.test.mjs
 
       # The frontend build is quick; doing it here catches Vite errors before
       # the slower bundle jobs start, and gives the Tauri crate its ../dist.
@@ -110,9 +132,17 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      # `app` is listed so the bundler also writes the update archive
+      # (Deskcheck.app.tar.gz and its .sig) next to the .dmg.
       - name: Build
-        run: pnpm --filter @deskcheck/desktop tauri build --target universal-apple-darwin --bundles dmg
+        run: pnpm --filter @deskcheck/desktop tauri build --target universal-apple-darwin --bundles app,dmg
         env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # Built into the app (src-tauri/src/relay.rs). Both optional: unset
+          # means the app has no relay. See docs/RELAY.md.
+          DESKCHECK_RELAY_URL: ${{ vars.DESKCHECK_RELAY_URL }}
+          DESKCHECK_RELAY_TOKEN: ${{ secrets.DESKCHECK_RELAY_TOKEN }}
           # --- Apple code signing and notarization (not set up yet) ---------
           # Needs the Apple Developer Program ($99/yr) and a "Developer ID
           # Application" certificate. Add these as repository secrets, then
@@ -137,8 +167,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ls -l target/universal-apple-darwin/release/bundle/dmg/
-          gh release upload "$TAG" target/universal-apple-darwin/release/bundle/dmg/*.dmg --clobber --repo "$GITHUB_REPOSITORY"
+          bundle=target/universal-apple-darwin/release/bundle
+          ls -l "$bundle/dmg/" "$bundle/macos/"
+          # The archive has no version in its name; give it one so each
+          # release's files are distinct.
+          archive="$bundle/macos/Deskcheck_${TAG#v}_universal.app.tar.gz"
+          mv "$bundle/macos/Deskcheck.app.tar.gz" "$archive"
+          mv "$bundle/macos/Deskcheck.app.tar.gz.sig" "$archive.sig"
+          gh release upload "$TAG" "$bundle"/dmg/*.dmg "$archive" "$archive.sig" --clobber --repo "$GITHUB_REPOSITORY"
 
   windows:
     name: Windows (.msi and setup .exe)
@@ -170,23 +206,142 @@ jobs:
 
       - name: Build
         run: pnpm --filter @deskcheck/desktop tauri build --bundles msi,nsis
-        # --- Windows code signing (not set up yet) -------------------------
-        # Without it, SmartScreen shows "Windows protected your PC" (More info >
-        # Run anyway). With Azure Artifact Signing (formerly Trusted Signing):
-        # add a bundle > windows > signCommand to tauri.conf.json, e.g.
-        #   "signCommand": "trusted-signing-cli -e https://<region>.codesigning.azure.net -a <account> -c <profile> -d Deskcheck %1"
-        # install the tool here (cargo install trusted-signing-cli), and
-        # uncomment:
-        # env:
-        #   AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-        #   AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-        #   AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-        # For a .pfx certificate instead, see
-        # https://v2.tauri.app/distribute/sign/windows/
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # Built into the app (src-tauri/src/relay.rs). Both optional: unset
+          # means the app has no relay. See docs/RELAY.md.
+          DESKCHECK_RELAY_URL: ${{ vars.DESKCHECK_RELAY_URL }}
+          DESKCHECK_RELAY_TOKEN: ${{ secrets.DESKCHECK_RELAY_TOKEN }}
+          # --- Windows code signing (not set up yet) -----------------------
+          # Without it, SmartScreen shows "Windows protected your PC" (More
+          # info > Run anyway). With Azure Artifact Signing (formerly Trusted
+          # Signing): add a bundle > windows > signCommand to tauri.conf.json, e.g.
+          #   "signCommand": "trusted-signing-cli -e https://<region>.codesigning.azure.net -a <account> -c <profile> -d Deskcheck %1"
+          # install the tool in a step before this one (cargo install
+          # trusted-signing-cli), and uncomment:
+          #
+          # AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          # AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          # AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          #
+          # For a .pfx certificate instead, see
+          # https://v2.tauri.app/distribute/sign/windows/
 
       - name: Upload to the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -l target/release/bundle/msi/ target/release/bundle/nsis/
-          gh release upload "$TAG" target/release/bundle/msi/*.msi target/release/bundle/nsis/*-setup.exe --clobber --repo "$GITHUB_REPOSITORY"
+          gh release upload "$TAG" \
+            target/release/bundle/msi/*.msi target/release/bundle/msi/*.msi.sig \
+            target/release/bundle/nsis/*-setup.exe target/release/bundle/nsis/*-setup.exe.sig \
+            --clobber --repo "$GITHUB_REPOSITORY"
+
+  linux:
+    name: Linux (.deb and .AppImage)
+    needs: check
+    # The oldest supported Ubuntu runner: binaries built against its glibc
+    # also run on newer distributions, not the other way round.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+
+      # Tauri's Linux prerequisites (https://v2.tauri.app/start/prerequisites/),
+      # plus patchelf and file for the AppImage. libssl-dev is for the native
+      # TLS used by the WebSocket client.
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential file patchelf \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
+
+      - uses: pnpm/action-setup@v6
+        with:
+          cache: true
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-release
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm --filter @deskcheck/desktop tauri build --bundles deb,appimage
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # Built into the app (src-tauri/src/relay.rs). Both optional: unset
+          # means the app has no relay. See docs/RELAY.md.
+          DESKCHECK_RELAY_URL: ${{ vars.DESKCHECK_RELAY_URL }}
+          DESKCHECK_RELAY_TOKEN: ${{ secrets.DESKCHECK_RELAY_TOKEN }}
+
+      # The bundler signs the AppImage for the updater; whether it also signs
+      # the .deb depends on the Tauri CLI version, so sign whatever it didn't.
+      - name: Sign update files
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          for file in target/release/bundle/deb/*.deb target/release/bundle/appimage/*.AppImage; do
+            if [ ! -f "$file.sig" ]; then
+              pnpm --filter @deskcheck/desktop tauri signer sign "$PWD/$file"
+            fi
+          done
+
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l target/release/bundle/deb/ target/release/bundle/appimage/
+          gh release upload "$TAG" \
+            target/release/bundle/deb/*.deb target/release/bundle/deb/*.deb.sig \
+            target/release/bundle/appimage/*.AppImage target/release/bundle/appimage/*.AppImage.sig \
+            --clobber --repo "$GITHUB_REPOSITORY"
+
+  updater:
+    name: Update feed (latest.json)
+    needs: [macos, windows, linux]
+    # macOS and Windows are required. Linux is newer and may fail on its own;
+    # the feed then leaves it out, and Linux installs simply see no update.
+    if: ${{ !cancelled() && needs.macos.result == 'success' && needs.windows.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+
+      # Built from what is on the release now, so a manual rerun of one
+      # platform job followed by this one produces a correct feed.
+      - name: Write latest.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p feed/sigs
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' > feed/assets.txt
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq '.body' > feed/notes.md
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.sig' --dir feed/sigs --clobber
+          node scripts/updater-manifest.mjs \
+            --version "$TAG" \
+            --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG" \
+            --sigs feed/sigs --assets feed/assets.txt --notes feed/notes.md \
+            --out feed/latest.json
+          cat feed/latest.json
+
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" feed/latest.json --clobber --repo "$GITHUB_REPOSITORY"
