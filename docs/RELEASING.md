@@ -156,14 +156,14 @@ If Actions can't run (for example while the account has a billing hold), a relea
 **macOS** builds on [Codemagic](https://codemagic.io) from `codemagic.yaml` (personal accounts get 500 free macOS minutes a month; a universal build takes about 20).
 
 1. Sign in to Codemagic with GitHub and add the `deskcheck` repository.
-2. Under Environment variables, create a group named `deskcheck_release` with three secure variables: `TAURI_SIGNING_PRIVATE_KEY` (the contents of `~/.tauri/deskcheck-updater.key`), `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (the contents of `~/.tauri/deskcheck-updater.password`), and `GH_TOKEN`, a fine-grained GitHub token with **Contents: Read and write** on this repository only.
+2. Under Environment variables, create a group named `deskcheck_release` with three secure variables: `TAURI_SIGNING_PRIVATE_KEY` (the contents of `~/.tauri/deskcheck-updater.key`), `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (the contents of `~/.tauri/deskcheck-updater.key.password`), and `GH_TOKEN`, a fine-grained GitHub token with **Contents: Read and write** on this repository only.
 3. Start a build of the **macOS release** workflow on `main`. It uploads the `.dmg`, `.app.tar.gz` and `.sig` to release `v<version>`.
 
 **Windows** builds on any Windows computer with the repository's toolchain:
 
 ```sh
 export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/deskcheck-updater.key)"
-export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$(cat ~/.tauri/deskcheck-updater.password)"
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$(cat ~/.tauri/deskcheck-updater.key.password)"
 pnpm --filter @deskcheck/desktop tauri build --bundles msi,nsis
 gh release upload vX.Y.Z target/release/bundle/msi/*.msi* target/release/bundle/nsis/*-setup.exe*
 ```
