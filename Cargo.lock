@@ -1024,7 +1024,7 @@ dependencies = [
 
 [[package]]
 name = "deskcheck-app"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "deskcheck-exam-format",
@@ -1058,7 +1058,7 @@ dependencies = [
 
 [[package]]
 name = "deskcheck-exam-format"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "regex",
  "serde",
@@ -1070,7 +1070,7 @@ dependencies = [
 
 [[package]]
 name = "deskcheck-host"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "deskcheck-exam-format",
@@ -1095,7 +1095,7 @@ dependencies = [
 
 [[package]]
 name = "deskcheck-integrity"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "deskcheck-exam-format",
  "deskcheck-protocol",
@@ -1105,7 +1105,7 @@ dependencies = [
 
 [[package]]
 name = "deskcheck-loadtest"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "deskcheck-exam-format",
  "deskcheck-host",
@@ -1118,7 +1118,7 @@ dependencies = [
 
 [[package]]
 name = "deskcheck-lockdown"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "deskcheck-integrity",
  "deskcheck-protocol",
@@ -1133,7 +1133,7 @@ dependencies = [
 
 [[package]]
 name = "deskcheck-protocol"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "deskcheck-exam-format",
  "serde",
@@ -1144,7 +1144,7 @@ dependencies = [
 
 [[package]]
 name = "deskcheck-relay"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "deskcheck-protocol",
@@ -1164,7 +1164,7 @@ dependencies = [
 
 [[package]]
 name = "deskcheck-runner"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "deskcheck-exam-format",
  "deskcheck-runner",
