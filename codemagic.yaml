@@ -1,0 +1,53 @@
+# Builds the macOS release on Codemagic (https://codemagic.io), as a stand-in
+# for the macOS job in .github/workflows/release.yml while GitHub Actions is
+# unavailable. Start it by hand in Codemagic on main (or on a release tag): it
+# uploads the .dmg and the signed update archive to the GitHub release
+# v<version>, which must already exist.
+# Setup is in docs/RELEASING.md.
+
+workflows:
+  macos-release:
+    name: macOS release (universal .dmg)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      # TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD and
+      # GH_TOKEN (a fine-grained token with Contents: read and write on this
+      # repository), all marked secure.
+      groups:
+        - deskcheck_release
+      node: latest
+      vars:
+        CI: "true"
+    scripts:
+      - name: Toolchains
+        script: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          source "$HOME/.cargo/env"
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          corepack enable
+          command -v gh >/dev/null || brew install gh
+      - name: Release to upload to
+        script: |
+          conf=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
+          TAG="${CM_TAG:-v$conf}"
+          if [ "$TAG" != "v$conf" ]; then
+            echo "Tag $TAG doesn't match the app version $conf."
+            exit 1
+          fi
+          echo "TAG=$TAG" >> "$CM_ENV"
+      - name: Build
+        script: |
+          source "$HOME/.cargo/env"
+          pnpm install --frozen-lockfile
+          pnpm --filter @deskcheck/desktop tauri build --target universal-apple-darwin --bundles app,dmg
+      - name: Upload to the release
+        script: |
+          bundle=target/universal-apple-darwin/release/bundle
+          archive="$bundle/macos/Deskcheck_${TAG#v}_universal.app.tar.gz"
+          mv "$bundle/macos/Deskcheck.app.tar.gz" "$archive"
+          mv "$bundle/macos/Deskcheck.app.tar.gz.sig" "$archive.sig"
+          gh release upload "$TAG" "$bundle"/dmg/*.dmg "$archive" "$archive.sig" --clobber --repo EdwardWare06/deskcheck
+    artifacts:
+      - target/universal-apple-darwin/release/bundle/dmg/*.dmg
+      - target/universal-apple-darwin/release/bundle/macos/*.tar.gz*

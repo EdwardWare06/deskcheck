@@ -148,3 +148,24 @@ Then uncomment the matching lines in the macOS job's `env:` in `release.yml`. Do
 **Windows: Azure Artifact Signing (formerly Trusted Signing),** a monthly subscription (the Basic tier has been around $10/month; check the current price) with an identity check. It's the cheapest way to get a certificate that SmartScreen trusts. Traditional OV/EV certificates from a certificate authority cost a few hundred dollars a year and now ship on a hardware token or cloud HSM. Without signing, Windows shows "Windows protected your PC" and people click **More info → Run anyway**; that warning fades for a given file as more people run it. Setup is in the comment in the Windows job of `release.yml` and at <https://v2.tauri.app/distribute/sign/windows/>.
 
 For a single professor, unsigned with the instructions in `docs/INSTALL.md` is fine. Signing starts to matter when you hand the app to a whole class.
+
+## Building without GitHub Actions
+
+If Actions can't run (for example while the account has a billing hold), a release can still be put together by hand. Create the GitHub release as usual first.
+
+**macOS** builds on [Codemagic](https://codemagic.io) from `codemagic.yaml` (personal accounts get 500 free macOS minutes a month; a universal build takes about 20).
+
+1. Sign in to Codemagic with GitHub and add the `deskcheck` repository.
+2. Under Environment variables, create a group named `deskcheck_release` with three secure variables: `TAURI_SIGNING_PRIVATE_KEY` (the contents of `~/.tauri/deskcheck-updater.key`), `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (the contents of `~/.tauri/deskcheck-updater.password`), and `GH_TOKEN`, a fine-grained GitHub token with **Contents: Read and write** on this repository only.
+3. Start a build of the **macOS release** workflow on `main`. It uploads the `.dmg`, `.app.tar.gz` and `.sig` to release `v<version>`.
+
+**Windows** builds on any Windows computer with the repository's toolchain:
+
+```sh
+export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/deskcheck-updater.key)"
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$(cat ~/.tauri/deskcheck-updater.password)"
+pnpm --filter @deskcheck/desktop tauri build --bundles msi,nsis
+gh release upload vX.Y.Z target/release/bundle/msi/*.msi* target/release/bundle/nsis/*-setup.exe*
+```
+
+**The update feed** comes last, once the other files are on the release: download the `.sig` files into a folder and run `scripts/updater-manifest.mjs` (see the comment at its top), then upload the `latest.json` it writes. Platforms without files are simply left out of the feed.
