@@ -24,6 +24,7 @@ async fn host_with_relay(dir: &Path, port: u16, new: bool, relay: Option<deskche
         port,
         advertise: false,
         roster: None,
+        accommodations: None,
         runner: None,
         relay,
     })

@@ -1,7 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  Accommodation,
   EditReplay,
+  ExamStats,
   Exam,
   ExamDocument,
   ExamSummary,
@@ -33,8 +35,9 @@ export const instructorApi = {
   libraryExport: (id: string, path: string) => invoke<void>("library_export", { id, path }),
   languages: () => invoke<Language[]>("exam_languages"),
 
-  hostStart: (examId: string, instructor: string, roster: string[] | null) =>
-    invoke<SessionSnapshot>("host_start", { examId, instructor, roster }),
+  /** With `makeupOf`, hosts the exam exactly as that session had it. */
+  hostStart: (examId: string, instructor: string, roster: string[] | null, makeupOf: string | null = null) =>
+    invoke<SessionSnapshot>("host_start", { examId, instructor, roster, makeupOf }),
   hostSessions: () => invoke<SessionRecord[]>("host_sessions"),
   hostResume: (sessionId: string) => invoke<SessionSnapshot>("host_resume", { sessionId }),
   hostCurrent: () => invoke<[SessionRecord, SessionSnapshot] | null>("host_current"),
@@ -62,6 +65,9 @@ export const instructorApi = {
   sessionReplay: (sessionId: string, key: string, questionId: string, file: string) =>
     invoke<EditReplay | null>("session_replay", { sessionId, key, questionId, file }),
   sessionDelete: (sessionId: string) => invoke<void>("session_delete", { sessionId }),
+  sessionStats: (sessionId: string) => invoke<ExamStats>("session_stats", { sessionId }),
+  accommodationsGet: () => invoke<Accommodation[]>("accommodations_get"),
+  accommodationsSet: (list: Accommodation[]) => invoke<Accommodation[]>("accommodations_set", { list }),
   saveCsv: (path: string, contents: string) => invoke<void>("save_csv", { path, contents }),
 };
 

@@ -1,0 +1,59 @@
+.canvas-export {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.canvas-export__target {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.canvas-export__new {
+  display: grid;
+  grid-template-columns: 1fr 110px;
+  gap: 10px;
+  padding-left: 24px;
+}
+.canvas-export__note {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  color: var(--dk-warn);
+}
+.canvas-export__students,
+.canvas-export__options {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.canvas-export__pairs {
+  width: 100%;
+  border-collapse: collapse;
+}
+.canvas-export__pairs td {
+  padding: 6px 0;
+  border-top: 1px solid var(--dk-border);
+  vertical-align: middle;
+}
+.canvas-export__pairs td:last-child {
+  width: 55%;
+}
+.canvas-export__pairs .dk-input {
+  width: 100%;
+}
+.canvas-export__url {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.canvas-export__url code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--dk-text-sm);
+}

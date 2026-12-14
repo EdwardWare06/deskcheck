@@ -441,6 +441,7 @@ impl LocalHost {
             port: 0,
             advertise: false,
             roster: None,
+            accommodations: None,
             runner: None,
             relay: None,
         })

@@ -12,6 +12,7 @@ mod session;
 mod store;
 pub mod types;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
@@ -45,6 +46,9 @@ pub struct HostConfig {
     pub advertise: bool,
     /// Student IDs allowed to join; `None` admits anyone with the code.
     pub roster: Option<Vec<String>>,
+    /// Extra minutes for particular student IDs (saved accommodations), given
+    /// as each of them joins. Ignored when resuming: the session kept them.
+    pub accommodations: Option<HashMap<String, u32>>,
     /// Runs students' code when they press Run; `None` turns Run off.
     pub runner: Option<Arc<dyn CodeRunner>>,
     /// Also accept students through this relay, for networks where they
@@ -164,6 +168,9 @@ pub async fn start(config: HostConfig) -> Result<HostHandle, HostError> {
     };
     if config.roster.is_some() {
         session.set_roster(config.roster)?;
+    }
+    if let Some(extra) = config.accommodations.filter(|a| !a.is_empty()) {
+        session.set_accommodations(extra)?;
     }
     if let Some(runner) = config.runner {
         session.set_runs(run::RunPool::start(Arc::clone(&runner)));

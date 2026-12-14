@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ResultsTable } from "@deskcheck/protocol";
-import { Banner, Button, EmptyState, Progress, Tag, cx, pluralize, toast } from "@deskcheck/ui";
+import { Banner, Button, EmptyState, MenuButton, Progress, Segmented, Tag, cx, pluralize, toast } from "@deskcheck/ui";
 import { instructorApi } from "../api";
 import { pickCsvPath } from "../dialogs";
-import { GRADES_CHANGED, onboarding } from "../data";
-import { formatPoints } from "../workspace";
+import { GRADES_CHANGED, onboarding, useResource } from "../data";
+import { formatPoints, useWorkspace } from "../workspace";
+import { canvasStatusResource } from "../canvas/data";
+import { CanvasExportDialog } from "../canvas/CanvasExportDialog";
+import { QuestionStatsView } from "./QuestionStats";
 import { STATUS } from "./status";
 import "../pools.css";
 
@@ -59,11 +62,13 @@ export function toCsv(table: ResultsTable): string {
 }
 
 export function Results({
+  sessionId,
   fetch,
   selected,
   onSelect,
   onGrade,
 }: {
+  sessionId: string;
   fetch(): Promise<ResultsTable>;
   selected?: string | null;
   /** Clicking a student opens their details. */
@@ -73,6 +78,10 @@ export function Results({
 }) {
   const [table, setTable] = useState<ResultsTable | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [view, setView] = useState<"scores" | "stats">("scores");
+  const [canvasOpen, setCanvasOpen] = useState(false);
+  const canvas = useResource(canvasStatusResource);
+  const w = useWorkspace();
 
   const load = useCallback(async () => {
     try {
@@ -119,7 +128,16 @@ export function Results({
   return (
     <div className="results">
       <div className="results__head">
-        <p className="muted">
+        <Segmented<"scores" | "stats">
+          label="Show"
+          value={view}
+          onChange={setView}
+          options={[
+            { value: "scores", label: "Scores", icon: "table" },
+            { value: "stats", label: "Question stats", icon: "graph" },
+          ]}
+        />
+        <p className="muted results__summary">
           {submitted} of {pluralize(table.students.length, "student")} submitted.{" "}
           {counted.length === 0
             ? ""
@@ -142,18 +160,45 @@ export function Results({
               Grade answers
             </Button>
           )}
-          <Button
+          <MenuButton
+            label="Export"
+            icon="export"
             size="sm"
             variant={left > 0 && onGrade ? "secondary" : "primary"}
-            icon="desktop-download"
-            disabled={table.students.length === 0}
-            onClick={() => void exportCsv()}
+            items={[
+              {
+                label: "Canvas…",
+                icon: "cloud-upload",
+                hint: canvas.data?.connected
+                  ? "Send grades to a course's gradebook"
+                  : "Connect Canvas in Settings first",
+                disabled: table.students.length === 0,
+                onSelect: () => (canvas.data?.connected ? setCanvasOpen(true) : w.go("settings")),
+              },
+              {
+                label: "CSV file…",
+                icon: "desktop-download",
+                hint: "For a spreadsheet or another gradebook",
+                disabled: table.students.length === 0,
+                onSelect: () => void exportCsv(),
+              },
+            ]}
           >
-            Export CSV…
-          </Button>
+            Export…
+          </MenuButton>
         </div>
       </div>
-      {table.students.length === 0 ? (
+      {table.students.length > 0 && (
+        <CanvasExportDialog
+          open={canvasOpen}
+          sessionId={sessionId}
+          table={table}
+          onClose={() => setCanvasOpen(false)}
+        />
+      )}
+      {view === "stats" && table.students.length > 0 ? (
+        <QuestionStatsView sessionId={sessionId} table={table} onGrade={onGrade} />
+      ) : table.students.length === 0 ? (
         <EmptyState icon="person" title="No students joined">
           Results appear here as students submit.
         </EmptyState>
@@ -189,6 +234,7 @@ export function Results({
               {table.students.map((s) => (
                 <tr
                   key={s.key}
+                  data-row-key={s.key}
                   className={cx(onSelect && "students-table__row", s.key === selected && "students-table__row--on")}
                   onClick={onSelect && (() => onSelect(s.key))}
                 >

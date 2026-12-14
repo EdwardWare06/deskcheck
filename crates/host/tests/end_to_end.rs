@@ -61,6 +61,7 @@ async fn a_student_takes_an_exam_over_the_network() {
         port: 0,
         advertise: false,
         roster: None,
+        accommodations: None,
         runner: None,
         relay: None,
     })
@@ -156,6 +157,7 @@ async fn forty_students_join_at_once() {
         port: 0,
         advertise: false,
         roster: None,
+        accommodations: None,
         runner: None,
         relay: None,
     })
@@ -216,6 +218,7 @@ async fn a_stopped_session_can_be_read_back() {
         port: 0,
         advertise: false,
         roster: None,
+        accommodations: None,
         runner: None,
         relay: None,
     })
@@ -273,6 +276,7 @@ async fn closing_a_session_submits_everyone() {
         port: 0,
         advertise: false,
         roster: None,
+        accommodations: None,
         runner: None,
         relay: None,
     };
@@ -340,6 +344,7 @@ async fn students_run_code_while_the_exam_is_running() {
         port: 0,
         advertise: false,
         roster: None,
+        accommodations: None,
         runner: Some(std::sync::Arc::new(EchoRunner)),
         relay: None,
     })
@@ -399,6 +404,7 @@ async fn students_join_through_the_relay() {
         port: 0,
         advertise: false,
         roster: None,
+        accommodations: None,
         runner: None,
         relay: Some(RelayConfig { address: relay.clone(), key: "0123456789abcdef0123456789abcdef".into(), token: None }),
     })

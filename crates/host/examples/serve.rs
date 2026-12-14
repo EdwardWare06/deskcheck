@@ -45,6 +45,7 @@ async fn main() {
         port: deskcheck_host::DEFAULT_PORT,
         advertise: true,
         roster: None,
+        accommodations: None,
         runner: None,
         relay: None,
     })

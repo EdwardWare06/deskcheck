@@ -8,7 +8,8 @@ import type {
   StudentSummary,
   TimelineEntry,
 } from "@deskcheck/protocol";
-import { Button, Dialog, Dot, Icon, Tag, cx, formatCountdown, pluralize } from "@deskcheck/ui";
+import { Button, Dialog, Dot, Icon, Tag, cx, formatCountdown, pluralize, toast } from "@deskcheck/ui";
+import { instructorApi } from "../api";
 import { STATUS } from "./status";
 import { ReplayButton, ReplayDialog, type ReplayTarget } from "./Replay";
 
@@ -44,6 +45,7 @@ export function StudentDrawer({
   const [reply, setReply] = useState("");
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [extra, setExtra] = useState(5);
+  const [remember, setRemember] = useState(false);
   const [replaying, setReplaying] = useState<ReplayTarget | null>(null);
 
   useEffect(() => {
@@ -194,10 +196,31 @@ export function StudentDrawer({
                   </option>
                 ))}
               </select>
+              <label className="extend__remember small" title="Saved under Settings, Extra time">
+                <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+                Every exam
+              </label>
               <Button
                 size="sm"
                 icon="add"
-                onClick={() => void onCommand({ type: "extend_time", key: s.key, minutes: extra })}
+                onClick={async () => {
+                  await onCommand({ type: "extend_time", key: s.key, minutes: extra });
+                  if (remember) {
+                    try {
+                      const list = await instructorApi.accommodationsGet();
+                      const others = list.filter(
+                        (a) => a.student_id.toLowerCase() !== s.student_id.trim().toLowerCase(),
+                      );
+                      await instructorApi.accommodationsSet([
+                        ...others,
+                        { student_id: s.student_id, name: s.name, extra: { kind: "minutes", minutes: extra } },
+                      ]);
+                      toast(`${s.name} will get ${extra} extra minutes on every exam you host.`);
+                    } catch (e) {
+                      toast(`Couldn't save it for future exams: ${String(e)}`, "danger");
+                    }
+                  }
+                }}
               >
                 Give
               </Button>

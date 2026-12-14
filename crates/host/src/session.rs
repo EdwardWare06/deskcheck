@@ -144,6 +144,8 @@ pub struct Session {
     exam: Exam,
     meta: SessionMeta,
     roster: Option<Vec<String>>,
+    /// Extra time by student ID (normalized), given when a student first joins.
+    accommodations: HashMap<String, u64>,
     store: Store,
     timing: Timing,
     students: HashMap<String, Student>,
@@ -180,6 +182,7 @@ impl Session {
             exam,
             meta,
             roster: None,
+            accommodations: HashMap::new(),
             store,
             timing,
             students: HashMap::new(),
@@ -199,6 +202,7 @@ impl Session {
         }
         let timing: Timing = store.get_meta("timing")?.unwrap_or_default();
         let roster = store.get_meta("roster")?;
+        let accommodations = store.get_meta("accommodations")?.unwrap_or_default();
         let mut students = HashMap::new();
         for rec in store.students::<StudentRecord>()? {
             let questions = assigned_questions(&exam, rec.seed);
@@ -228,7 +232,7 @@ impl Session {
                 },
             );
         }
-        Ok(Self { exam, meta, roster, store, timing, students, conns: HashMap::new(), events, runs: None })
+        Ok(Self { exam, meta, roster, accommodations, store, timing, students, conns: HashMap::new(), events, runs: None })
     }
 
     pub fn join_code(&self) -> &str {
@@ -249,6 +253,15 @@ impl Session {
                 _ => None,
             })
             .collect()
+    }
+
+    /// Extra minutes for particular student IDs, given as each of them joins.
+    pub fn set_accommodations(&mut self, minutes: HashMap<String, u32>) -> Result<(), StoreError> {
+        let normalized: HashMap<String, u64> =
+            minutes.into_iter().map(|(id, m)| (id_key(&id), u64::from(m) * 60_000)).filter(|(_, ms)| *ms > 0).collect();
+        self.store.put_meta("accommodations", &normalized)?;
+        self.accommodations = normalized;
+        Ok(())
     }
 
     pub fn set_roster(&mut self, ids: Option<Vec<String>>) -> Result<(), StoreError> {
@@ -614,7 +627,7 @@ impl Session {
             joined_at: now,
             platform: None,
             acked: 0,
-            extra_ms: 0,
+            extra_ms: self.accommodations.get(&id).copied().unwrap_or(0),
             hold_started_elapsed: None,
             receipt: None,
             flags: 0,

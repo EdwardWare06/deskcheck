@@ -234,6 +234,33 @@ pre {
   }
 }
 
+/* The same, chosen in Settings. */
+[data-reduce-motion] *,
+[data-reduce-motion] *::before,
+[data-reduce-motion] *::after {
+  transition-duration: 0ms !important;
+  animation-duration: 0ms !important;
+}
+
+/* Higher contrast, chosen in Settings: darker secondary text and borders. */
+[data-theme="light"][data-high-contrast] {
+  --dk-border: #9aa1ab;
+  --dk-border-strong: #6b727c;
+  --dk-text: #0d0f12;
+  --dk-text-muted: #2f343b;
+  --dk-text-faint: #4d535c;
+}
+[data-theme="dark"][data-high-contrast] {
+  --dk-border: #5a5a5a;
+  --dk-border-strong: #808080;
+  --dk-text: #f4f4f4;
+  --dk-text-muted: #d0d0d0;
+  --dk-text-faint: #ababab;
+}
+[data-high-contrast] :focus-visible {
+  outline-width: 3px !important;
+}
+
 /* ------------------------------------------------------------------------ */
 /* Button                                                                   */
 /* ------------------------------------------------------------------------ */

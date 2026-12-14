@@ -19,6 +19,10 @@ import { StatusBar } from "./shell/StatusBar";
 import { TabBar, type TabInfo } from "./shell/TabBar";
 import { WorkspaceContext, type LiveStatus, type Page, type Workspace } from "./workspace";
 import { useUpdateChecks } from "../updates/updater";
+import { prefs } from "../settings/prefs";
+import { useKeybinds } from "../settings/keys";
+import { SettingsPage } from "./pages/SettingsPage";
+import { CommandPalette } from "./shell/CommandPalette";
 import "./instructor.css";
 
 type Tab =
@@ -32,13 +36,15 @@ type View = { kind: "page"; page: Page } | { kind: "tab"; key: string };
 
 type Live = { sessionId: string; initial: SessionSnapshot };
 
+type HostTarget = { id: string; title: string; makeup?: { sessionId: string; studentIds: string[] } };
+
 const WORKSPACE_KEY = "deskcheck.workspace";
 
 function savedWorkspace(): { exams: string[]; page: Page } {
   try {
     const v = JSON.parse(localStorage.getItem(WORKSPACE_KEY) ?? "{}");
     const exams = Array.isArray(v.exams) ? v.exams.filter((x: unknown): x is string => typeof x === "string") : [];
-    const page: Page = v.page === "exams" || v.page === "sessions" ? v.page : "home";
+    const page: Page = v.page === "exams" || v.page === "sessions" || v.page === "settings" ? v.page : "home";
     return { exams, page };
   } catch {
     return { exams: [], page: "home" };
@@ -53,7 +59,8 @@ export function InstructorApp({ onSwitchRole }: { onSwitchRole(): void }) {
   const [live, setLive] = useState<Live | null>(null);
   const [liveStatus, setLiveStatus] = useState<LiveStatus | null>(null);
   const [editorStatus, setEditorStatus] = useState<Record<string, EditorStatus>>({});
-  const [hostTarget, setHostTarget] = useState<{ id: string; title: string } | null>(null);
+  const [hostTarget, setHostTarget] = useState<HostTarget | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [ready, setReady] = useState(false);
   const exams = useResource(examsResource);
@@ -168,6 +175,14 @@ export function InstructorApp({ onSwitchRole }: { onSwitchRole(): void }) {
           toast(String(e), "danger");
         }
       },
+      hostMakeup: (record, studentIds) => {
+        if (live) {
+          toast("Another exam is live. Close its session before hosting a makeup.", "danger");
+          return;
+        }
+        setHostTarget({ id: record.exam_id, title: record.exam_title, makeup: { sessionId: record.id, studentIds } });
+      },
+      openPalette: () => setPaletteOpen(true),
       openLive: () => {
         if (live) setView({ kind: "tab", key: "live" });
       },
@@ -197,31 +212,22 @@ export function InstructorApp({ onSwitchRole }: { onSwitchRole(): void }) {
     [live, liveStatus, openTab],
   );
 
-  // Keyboard: Ctrl/Cmd+W closes a tab, Ctrl+Tab cycles, Ctrl/Cmd+N starts a new exam.
-  const keyState = useRef({ workspace });
-  keyState.current = { workspace };
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const mod = e.ctrlKey || e.metaKey;
-      const tabs = tabsRef.current;
-      const activeKey = activeRef.current;
-      if (mod && e.key.toLowerCase() === "w" && activeKey) {
-        e.preventDefault();
-        closeTab(activeKey);
-      } else if (e.ctrlKey && e.key === "Tab" && tabs.length > 0) {
-        e.preventDefault();
-        const i = tabs.findIndex((t) => t.key === activeKey);
-        const step = e.shiftKey ? -1 : 1;
-        const next = tabs[i < 0 ? 0 : (i + step + tabs.length) % tabs.length];
-        if (next) setView({ kind: "tab", key: next.key });
-      } else if (mod && e.key.toLowerCase() === "n" && !e.shiftKey && !e.altKey) {
-        e.preventDefault();
-        keyState.current.workspace.newExam();
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [closeTab]);
+  const cycleTab = (step: 1 | -1) => {
+    const tabs = tabsRef.current;
+    if (tabs.length === 0) return;
+    const i = tabs.findIndex((t) => t.key === activeRef.current);
+    const next = tabs[i < 0 ? 0 : (i + step + tabs.length) % tabs.length];
+    if (next) setView({ kind: "tab", key: next.key });
+  };
+  useKeybinds({
+    palette: () => setPaletteOpen((o) => !o),
+    settings: () => setView({ kind: "page", page: "settings" }),
+    sidebar: () => prefs.set({ sidebarCollapsed: !prefs.get().sidebarCollapsed }),
+    newExam: () => workspace.newExam(),
+    closeTab: () => activeRef.current && closeTab(activeRef.current),
+    nextTab: () => cycleTab(1),
+    prevTab: () => cycleTab(-1),
+  });
 
   const titleOf = (id: string) =>
     editorStatus[id]?.title || exams.data?.find((e) => e.id === id)?.title || "Untitled exam";
@@ -279,6 +285,7 @@ export function InstructorApp({ onSwitchRole }: { onSwitchRole(): void }) {
                 {view.page === "home" && <HomePage />}
                 {view.page === "exams" && <ExamsPage />}
                 {view.page === "sessions" && <SessionsPage liveSessionId={live?.sessionId ?? null} />}
+                {view.page === "settings" && <SettingsPage />}
               </div>
             )}
             {tabs.map((t) => (
@@ -337,9 +344,11 @@ export function InstructorApp({ onSwitchRole }: { onSwitchRole(): void }) {
         <StatusBar live={liveStatus} />
       </div>
 
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
       <HostDialog
         examId={hostTarget?.id ?? null}
         examTitle={hostTarget?.title ?? ""}
+        makeup={hostTarget?.makeup}
         onClose={() => setHostTarget(null)}
         onStarted={async (initial) => {
           setHostTarget(null);

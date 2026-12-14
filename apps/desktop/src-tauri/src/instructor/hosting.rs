@@ -53,6 +53,11 @@ pub struct SessionRecord {
     #[serde(default)]
     #[ts(optional)]
     pub stats: Option<SessionStats>,
+    /// The session this one is a makeup exam for: the same exam, for students
+    /// who missed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub makeup_of: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -188,7 +193,7 @@ fn all_records(root: &Path) -> Vec<(PathBuf, SessionRecord)> {
 }
 
 /// Grade every student's answers. `details` holds each student's detail by key.
-fn results_table(
+pub(super) fn results_table(
     exam: &Exam,
     snapshot: SessionSnapshot,
     mut details: HashMap<String, StudentDetail>,
@@ -305,6 +310,13 @@ fn new_session_id() -> String {
     format!("{}-{:02x}{:02x}{:02x}", now_ms(), bytes[0], bytes[1], bytes[2])
 }
 
+/// Who may join a new session, and the extra time some of them get.
+#[derive(Default)]
+struct Admission {
+    roster: Option<Vec<String>>,
+    accommodations: Option<HashMap<String, u32>>,
+}
+
 async fn begin<R: Runtime>(
     app: &AppHandle<R>,
     slot: &mut Option<Active>,
@@ -312,7 +324,7 @@ async fn begin<R: Runtime>(
     exam: Exam,
     dir: PathBuf,
     new: bool,
-    roster: Option<Vec<String>>,
+    admission: Admission,
 ) -> Result<SessionSnapshot, String> {
     let handle = deskcheck_host::start(HostConfig {
         session_dir: dir.clone(),
@@ -320,7 +332,8 @@ async fn begin<R: Runtime>(
         instructor: record.instructor.clone(),
         port: deskcheck_host::DEFAULT_PORT,
         advertise: true,
-        roster,
+        roster: admission.roster,
+        accommodations: admission.accommodations,
         runner: Some(Arc::new(ExamRunner::new(runs_dir(app)?))),
         relay: crate::relay::host_config(&app.path().app_data_dir().map_err(|e| e.to_string())?),
     })
@@ -354,12 +367,26 @@ pub async fn host_start<R: Runtime>(
     exam_id: String,
     instructor: String,
     roster: Option<Vec<String>>,
+    makeup_of: Option<String>,
 ) -> Result<SessionSnapshot, String> {
     let mut slot = hosting.active.lock().await;
     if slot.is_some() {
         return Err("A session is already running. Close it before hosting another exam.".into());
     }
-    let source = std::fs::read_to_string(exam_path(&exams_dir(&app)?, &exam_id)?).map_err(|e| e.to_string())?;
+    // A makeup uses the exam exactly as the original session had it, even if
+    // the library copy has been edited since.
+    let (exam_id, source) = match &makeup_of {
+        Some(original) => {
+            let dir = session_dir(&app, original)?;
+            let record = load_record(&dir)?;
+            let source = std::fs::read_to_string(dir.join("exam.deskcheck.toml"))
+                .map_err(|_| "The original session's exam is missing.".to_owned())?;
+            (record.exam_id, source)
+        }
+        None => {
+            (exam_id.clone(), std::fs::read_to_string(exam_path(&exams_dir(&app)?, &exam_id)?).map_err(|e| e.to_string())?)
+        }
+    };
     let exam = match parse_exam(&source) {
         Ok(parsed) => parsed.exam,
         Err(e) => return Err(format!("This exam can't be hosted yet: {e}. Open it to see what to fix.")),
@@ -384,10 +411,12 @@ pub async fn host_start<R: Runtime>(
         created_at: now_ms(),
         closed: false,
         stats: None,
+        makeup_of,
     };
     save_record(&dir, &record)?;
     let roster = roster.filter(|r| !r.is_empty());
-    begin(&app, &mut slot, record, exam, dir, true, roster).await
+    let extra = super::accommodations::minutes_by_id(&super::accommodations::load(&app)?, exam.duration_minutes);
+    begin(&app, &mut slot, record, exam, dir, true, Admission { roster, accommodations: Some(extra) }).await
 }
 
 /// Sessions that were never closed, newest first.
@@ -520,7 +549,7 @@ pub async fn host_resume<R: Runtime>(
     let exam = parse_exam(&std::fs::read_to_string(dir.join("exam.deskcheck.toml")).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?
         .exam;
-    begin(&app, &mut slot, record, exam, dir, false, None).await
+    begin(&app, &mut slot, record, exam, dir, false, Admission::default()).await
 }
 
 /// The running session, if any (e.g. after the window reloads).

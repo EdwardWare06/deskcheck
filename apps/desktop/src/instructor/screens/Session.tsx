@@ -8,6 +8,7 @@ import { StudentDrawer } from "./StudentDrawer";
 import { RelayLine, useRelayStatus } from "./RelayLine";
 import { Results } from "./Results";
 import { STATUS } from "./status";
+import { useRowStepping } from "./rowKeys";
 import { formatJoinCode } from "../../student/joinCode";
 
 const POLL_MS = 2000;
@@ -52,6 +53,7 @@ export function Session({
   const [snap, setSnap] = useState(initial);
   const [view, setView] = useState<"students" | "results">(initial.phase === "ended" ? "results" : "students");
   const [selected, setSelected] = useState<string | null>(null);
+  const mainRef = useRef<HTMLElement>(null);
   const [present, setPresent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<"end" | "close" | "leave" | null>(null);
@@ -158,6 +160,7 @@ export function Session({
     }
   };
   const selectedStudent = snap.students.find((s) => s.key === selected) ?? null;
+  useRowStepping(mainRef, selected, select);
   const addresses = snap.lan_addresses.map((a) => `${a}:${snap.port}`);
   const relay = useRelayStatus();
   const members = snap.students.filter((s) => s.status !== "removed");
@@ -300,7 +303,7 @@ export function Session({
           </section>
         </aside>
 
-        <main className="session__main">
+        <main className="session__main" ref={mainRef}>
           {error && (
             <Banner tone="danger" title="That didn't work">
               {error}
@@ -344,6 +347,7 @@ export function Session({
             />
           ) : (
             <Results
+              sessionId={sessionId}
               fetch={instructorApi.hostResults}
               selected={selected}
               onSelect={select}
@@ -516,6 +520,7 @@ function StudentsTable({
         {sorted.map((s) => (
           <tr
             key={s.key}
+            data-row-key={s.key}
             className={cx("students-table__row", s.key === selected && "students-table__row--on")}
             onClick={() => onSelect(s.key)}
           >

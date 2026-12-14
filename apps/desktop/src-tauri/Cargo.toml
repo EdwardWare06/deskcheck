@@ -24,6 +24,10 @@ deskcheck-runner = { workspace = true, features = ["local"] }
 futures-util = "0.3"
 getrandom = "0.4"
 mdns-sd = "0.22"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider", "http2", "charset", "system-proxy"] }
+# reqwest without a bundled provider: we install ring, as the updater does,
+# rather than also building aws-lc.
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde.workspace = true
 serde_json.workspace = true
@@ -36,6 +40,11 @@ tokio = { version = "1", features = ["macros", "net", "time", "sync", "io-util",
 tokio-tungstenite = "0.30"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# The Canvas token goes in the OS keychain where there is one we can rely on;
+# Linux keeps it in a private file instead (no D-Bus secret service needed).
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+keyring = "4"
 
 [dev-dependencies]
 axum = "0.8"

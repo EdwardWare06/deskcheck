@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import type { Exam, HostPhase, SessionRecord, SessionSnapshot } from "@deskcheck/protocol";
 
-export type Page = "home" | "exams" | "sessions";
+export type Page = "home" | "exams" | "sessions" | "settings";
 
 /** What the live session is doing, as the shell shows it outside the dashboard. */
 export type LiveStatus = {
@@ -45,6 +45,9 @@ export type Workspace = {
   /** Preview exam content directly (from the editor). */
   previewDraft(exam: Exam): void;
   hostExam(id: string): void;
+  /** Host a makeup of a past session for some of its class (student IDs). */
+  hostMakeup(record: SessionRecord, studentIds: string[]): void;
+  openPalette(): void;
   openLive(): void;
   openSession(record: SessionRecord): void;
   resumeSession(record: SessionRecord): void;

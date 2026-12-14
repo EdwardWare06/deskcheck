@@ -80,7 +80,10 @@ export function SessionsPage({ liveSessionId }: { liveSessionId: string | null }
                 return (
                   <tr key={s.id} className="students-table__row" onClick={() => w.openSession(s)}>
                     <td>
-                      <div className="sessions-table__title">{s.exam_title}</div>
+                      <div className="sessions-table__title">
+                        {s.exam_title}
+                        {s.makeup_of && <Tag>Makeup</Tag>}
+                      </div>
                       <div className="muted small">
                         {s.course ? `${s.course} · ` : ""}
                         {s.instructor}

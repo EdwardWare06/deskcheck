@@ -99,7 +99,19 @@ fn main() {
             instructor::grading::grade_set,
             instructor::grading::grading_run_tests,
             instructor::grading::runner_status,
+            instructor::stats::session_stats,
+            instructor::accommodations::accommodations_get,
+            instructor::accommodations::accommodations_set,
             instructor::hosting::save_csv,
+            instructor::canvas::canvas_status,
+            instructor::canvas::canvas_connect,
+            instructor::canvas::canvas_disconnect,
+            instructor::canvas::canvas_courses,
+            instructor::canvas::canvas_students,
+            instructor::canvas::canvas_assignments,
+            instructor::canvas::canvas_export,
+            instructor::canvas::session_canvas_link,
+            instructor::canvas::canvas_link_session,
         ])
         .build(tauri::generate_context!())
         .expect("failed to build the Deskcheck app");

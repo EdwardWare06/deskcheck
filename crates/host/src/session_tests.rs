@@ -313,6 +313,17 @@ fn extra_time_moves_one_students_deadline() {
 }
 
 #[test]
+fn saved_accommodations_apply_when_a_student_joins() {
+    let mut h = Harness::new(sample_exam());
+    h.session.set_accommodations([("A1".to_owned(), 25)].into_iter().collect()).unwrap();
+    h.hello(1, "Ada", " a1 ", None);
+    h.hello(2, "Bob", "b2", None);
+    h.command(Command::Start).unwrap();
+    assert_eq!(phase_of(&h.drain(1)), Some(Phase::Running { deadline: T0 + 75 * MIN }));
+    assert_eq!(phase_of(&h.drain(2)), Some(Phase::Running { deadline: T0 + 50 * MIN }));
+}
+
+#[test]
 fn hold_on_flag_pauses_one_student_and_gives_the_time_back() {
     let mut exam = sample_exam();
     exam.settings.integrity.hold_on_flag = true;

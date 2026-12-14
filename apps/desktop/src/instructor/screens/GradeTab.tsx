@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type RefObject } from "react";
 import type {
   Answer,
   GradingEntry,
@@ -9,13 +9,20 @@ import type {
   TestResult,
 } from "@deskcheck/protocol";
 import { Markdown, TYPE_LABELS, languageForFence, monaco, useColorizeVersion } from "@deskcheck/exam-ui";
-import { Banner, Button, EmptyState, Icon, Progress, Tag, cx, toast } from "@deskcheck/ui";
+import { Banner, Button, EmptyState, Icon, Progress, Segmented, Tag, cx, toast } from "@deskcheck/ui";
 import { instructorApi } from "../api";
 import { gradesChanged } from "../data";
 import { formatPoints, pointsLabel } from "../workspace";
 import { STATUS } from "./status";
 import { RunAllTests } from "./RunAllTests";
 import { reportKey, testReports } from "./testReports";
+import { anonymousNames, groupAnswers, type AnswerGroup } from "./groups";
+import { prefs, usePrefs } from "../../settings/prefs";
+import { useChord, useKeybinds } from "../../settings/keys";
+import { usePaletteItems, type PaletteItem } from "../shell/CommandPalette";
+
+/** What keyboard shortcuts can do to the open grading form. */
+type PanelHandle = { setPoints(points: number): void; focusComment(): void };
 
 /** The points that count for an entry right now, if any. */
 function currentPoints(e: GradingEntry): number | null {
@@ -47,6 +54,13 @@ export function GradeTab({
   /** Bumped when grades change outside the panel (all tests run, points applied). */
   const [reloads, setReloads] = useState(0);
   const shownQuestion = useRef<string | null>(null);
+  /** Moving to another question to find answers without points: start on the first. */
+  const wantUngraded = useRef(false);
+  const p = usePrefs();
+  const [grouped, setGrouped] = useState(p.groupAnswers);
+  const [groupKey, setGroupKey] = useState<string | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const panel = useRef<PanelHandle | null>(null);
 
   const loadProgress = useCallback(
     () =>
@@ -78,16 +92,21 @@ export function GradeTab({
     if (!questionId) return;
     let stale = false;
     // A reload of the same question keeps showing the old sheet meanwhile.
-    if (shownQuestion.current !== questionId) setSheet(null);
+    if (shownQuestion.current !== questionId) {
+      setSheet(null);
+      setGroupKey(null);
+    }
     shownQuestion.current = questionId;
     instructorApi.gradingSheet(sessionId, questionId).then(
       (s) => {
         if (stale) return;
         setSheet(s);
+        const firstUngraded = wantUngraded.current;
+        wantUngraded.current = false;
         setStudentKey(
           (current) =>
             (
-              s.entries.find((e) => e.key === current) ??
+              (firstUngraded ? undefined : s.entries.find((e) => e.key === current)) ??
               s.entries.find((e) => currentPoints(e) === null) ??
               s.entries[0]
             )?.key ?? null,
@@ -100,21 +119,42 @@ export function GradeTab({
     };
   }, [sessionId, questionId, reloads]);
 
+  const saveMany = async (
+    targets: GradingEntry[],
+    points: number | null,
+    comment: string,
+  ): Promise<GradingEntry[] | null> => {
+    if (!sheet) return null;
+    const done = new Set<string>();
+    try {
+      for (const entry of targets) {
+        await instructorApi.gradeSet({
+          session_id: sessionId,
+          student_key: entry.key,
+          question_id: sheet.question.id,
+          points,
+          comment: comment || null,
+        });
+        done.add(entry.key);
+      }
+    } catch (e) {
+      toast(`Couldn't save the grade: ${String(e)}`, "danger");
+    }
+    const grade = points === null ? undefined : { points, comment: comment.trim() || undefined, at: Date.now() };
+    const entries = sheet.entries.map((e) => (done.has(e.key) ? { ...e, grade } : e));
+    setSheet({ ...sheet, entries });
+    if (done.size > 0) {
+      void loadProgress();
+      gradesChanged();
+    }
+    return done.size === targets.length ? entries : null;
+  };
+
   const save = async (entry: GradingEntry, points: number | null, comment: string, advance: boolean) => {
     if (!sheet) return;
     try {
-      await instructorApi.gradeSet({
-        session_id: sessionId,
-        student_key: entry.key,
-        question_id: sheet.question.id,
-        points,
-        comment: comment || null,
-      });
-      const grade = points === null ? undefined : { points, comment: comment.trim() || undefined, at: Date.now() };
-      const entries = sheet.entries.map((e) => (e.key === entry.key ? { ...e, grade } : e));
-      setSheet({ ...sheet, entries });
-      void loadProgress();
-      gradesChanged();
+      const entries = await saveMany([entry], points, comment);
+      if (!entries) return;
       if (advance) {
         const i = entries.findIndex((e) => e.key === entry.key);
         const next =
@@ -127,6 +167,88 @@ export function GradeTab({
       toast(`Couldn't save the grade: ${String(e)}`, "danger");
     }
   };
+
+  const names = useMemo(() => anonymousNames(sheet?.entries.map((e) => e.key) ?? []), [sheet]);
+  const nameOf = (e: GradingEntry) => (p.hideNames ? (names.get(e.key) ?? "Student") : e.name);
+  const groups = useMemo(() => (sheet && grouped ? groupAnswers(sheet.question, sheet.entries) : []), [sheet, grouped]);
+  const group = groups.find((g) => g.key === groupKey) ?? groups[0] ?? null;
+
+  const stepStudent = (step: 1 | -1) => {
+    if (!sheet) return;
+    if (grouped) {
+      const next = groups[(group ? groups.indexOf(group) : -1) + step];
+      if (next) setGroupKey(next.key);
+      return;
+    }
+    const next = sheet.entries[sheet.entries.findIndex((e) => e.key === studentKey) + step];
+    if (next) setStudentKey(next.key);
+  };
+  const stepQuestion = (step: 1 | -1) => {
+    if (!progress) return;
+    const next = progress[progress.findIndex((q) => q.question_id === questionId) + step];
+    if (next) setQuestionId(next.question_id);
+  };
+  const nextUngraded = () => {
+    if (!sheet || !progress) return;
+    const i = sheet.entries.findIndex((e) => e.key === studentKey);
+    const here = [...sheet.entries.slice(i + 1), ...sheet.entries.slice(0, i + 1)].find(
+      (e) => currentPoints(e) === null,
+    );
+    if (here) {
+      setGrouped(false);
+      setStudentKey(here.key);
+      return;
+    }
+    const qi = progress.findIndex((q) => q.question_id === questionId);
+    const q = [...progress.slice(qi + 1), ...progress.slice(0, qi)].find((q) => q.graded < q.students);
+    if (q) {
+      wantUngraded.current = true;
+      setQuestionId(q.question_id);
+    } else {
+      toast("Every answer has points.");
+    }
+  };
+
+  useKeybinds(
+    {
+      prevStudent: () => stepStudent(-1),
+      nextStudent: () => stepStudent(1),
+      prevQuestion: () => stepQuestion(-1),
+      nextQuestion: () => stepQuestion(1),
+      nextUngraded,
+      fullPoints: () => sheet && panel.current?.setPoints(sheet.question.points),
+      halfPoints: () => sheet && panel.current?.setPoints(sheet.question.points / 2),
+      zeroPoints: () => panel.current?.setPoints(0),
+      focusComment: () => panel.current?.focusComment(),
+      toggleGroups: () => setGrouped((g) => !g),
+      toggleNames: () => prefs.set({ hideNames: !prefs.get().hideNames }),
+    },
+    { scope: rootRef },
+  );
+
+  const paletteItems = useMemo((): PaletteItem[] => {
+    const students = (sheet?.entries ?? []).map((e): PaletteItem => ({
+      id: `grade-student:${e.key}`,
+      label: p.hideNames ? (names.get(e.key) ?? "Student") : e.name,
+      detail: p.hideNames ? undefined : e.student_id,
+      icon: "person",
+      group: "Grading",
+      run: () => {
+        setGrouped(false);
+        setStudentKey(e.key);
+      },
+    }));
+    const questions = (progress ?? []).map((q, i): PaletteItem => ({
+      id: `grade-question:${q.question_id}`,
+      label: `Question ${i + 1}${q.title ? `: ${q.title}` : ""}`,
+      detail: `${q.graded} of ${q.students} graded`,
+      icon: "checklist",
+      group: "Grading",
+      run: () => setQuestionId(q.question_id),
+    }));
+    return [...students, ...questions];
+  }, [sheet, progress, names, p.hideNames]);
+  usePaletteItems(paletteItems, rootRef);
 
   if (error) {
     return (
@@ -143,7 +265,7 @@ export function GradeTab({
   const totalLeft = progress.reduce((n, p) => n + (p.students - p.graded), 0);
 
   return (
-    <div className="grade">
+    <div className="grade" ref={rootRef}>
       <nav className="grade__rail" aria-label="Questions">
         <div className="grade__rail-head">
           <div className="dk-kicker">Grading</div>
@@ -204,42 +326,98 @@ export function GradeTab({
               }}
             />
           )}
+          <GradeToolbar grouped={grouped} groups={groups.length} onGrouped={setGrouped} hideNames={p.hideNames} />
           <div className="grade__body">
-            <ul className="grade__students" aria-label="Students">
-              {sheet.entries.map((e) => {
-                const pts = currentPoints(e);
-                return (
-                  <li key={e.key}>
-                    <button
-                      className={cx("grade__student", e.key === studentKey && "grade__student--on")}
-                      onClick={() => setStudentKey(e.key)}
-                    >
-                      <span className="grade__student-name">
-                        {e.name}
-                        <span className="muted small mono">{e.student_id}</span>
-                      </span>
-                      <span className={cx("grade__student-pts mono", pts === null && "muted")}>
-                        {pts === null ? "–" : formatPoints(pts)}
-                        {e.grade && <Icon name="edit" className="grade__hand" label="Graded by you" />}
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-            {entry && (
+            {grouped ? (
+              <ul className="grade__students" aria-label="Groups of identical answers">
+                {groups.map((g) => {
+                  const pts = groupPoints(g);
+                  return (
+                    <li key={g.key}>
+                      <button
+                        className={cx("grade__student", g === group && "grade__student--on")}
+                        onClick={() => setGroupKey(g.key)}
+                      >
+                        <span className="grade__student-name">
+                          <span className="grade__group-preview">{g.preview}</span>
+                          <span className="muted small">
+                            {g.entries.length === 1 ? "1 student" : `${g.entries.length} students`}
+                          </span>
+                        </span>
+                        <span className={cx("grade__student-pts mono", pts === null && "muted")}>
+                          {pts === null ? "–" : pts === "mixed" ? "mixed" : formatPoints(pts)}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <ul className="grade__students" aria-label="Students">
+                {sheet.entries.map((e) => {
+                  const pts = currentPoints(e);
+                  return (
+                    <li key={e.key}>
+                      <button
+                        className={cx("grade__student", e.key === studentKey && "grade__student--on")}
+                        onClick={() => setStudentKey(e.key)}
+                      >
+                        <span className="grade__student-name">
+                          {nameOf(e)}
+                          {!p.hideNames && <span className="muted small mono">{e.student_id}</span>}
+                        </span>
+                        <span className={cx("grade__student-pts mono", pts === null && "muted")}>
+                          {pts === null ? "–" : formatPoints(pts)}
+                          {e.grade && <Icon name="edit" className="grade__hand" label="Graded by you" />}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {grouped && group && (
+              <GroupPanel
+                key={`${sheet.question.id}:${group.key}:${reloads}`}
+                handle={panel}
+                question={sheet.question}
+                group={group}
+                index={groups.indexOf(group)}
+                count={groups.length}
+                nameOf={nameOf}
+                onApply={async (targets, points, comment) => {
+                  const entries = await saveMany(targets, points, comment);
+                  if (entries) {
+                    toast(
+                      `${targets.length === 1 ? "1 student" : `${targets.length} students`} given ${formatPoints(points)} ${points === 1 ? "point" : "points"}.`,
+                    );
+                    const i = groups.indexOf(group);
+                    const next =
+                      groups.slice(i + 1).find((g) => groupPoints(g) === null) ??
+                      groups.find((g) => groupPoints(g) === null && g !== group);
+                    if (next) setGroupKey(next.key);
+                  }
+                }}
+                onOpenStudent={(key) => {
+                  setGrouped(false);
+                  setStudentKey(key);
+                }}
+                onStep={stepStudent}
+              />
+            )}
+            {!grouped && entry && (
               <GradePanel
                 key={`${sheet.question.id}:${entry.key}:${reloads}`}
+                handle={panel}
                 sessionId={sessionId}
                 question={sheet.question}
                 entry={entry}
+                name={nameOf(entry)}
+                hideId={p.hideNames}
                 index={sheet.entries.indexOf(entry)}
                 count={sheet.entries.length}
                 onSave={(points, comment, advance) => void save(entry, points, comment, advance)}
-                onStep={(step) => {
-                  const next = sheet.entries[sheet.entries.indexOf(entry) + step];
-                  if (next) setStudentKey(next.key);
-                }}
+                onStep={stepStudent}
               />
             )}
           </div>
@@ -314,26 +492,42 @@ function AnswerKey({ question }: { question: Question }) {
 }
 
 function GradePanel({
+  handle,
   sessionId,
   question,
   entry,
+  name,
+  hideId,
   index,
   count,
   onSave,
   onStep,
 }: {
+  handle: RefObject<PanelHandle | null>;
   sessionId: string;
   question: Question;
   entry: GradingEntry;
+  name: string;
+  hideId: boolean;
   index: number;
   count: number;
   onSave(points: number | null, comment: string, advance: boolean): void;
-  onStep(step: number): void;
+  onStep(step: 1 | -1): void;
 }) {
   const initial = currentPoints(entry);
   const [points, setPoints] = useState(initial === null ? "" : formatPoints(initial));
   const [comment, setComment] = useState(entry.grade?.comment ?? "");
   const pointsRef = useRef<HTMLInputElement>(null);
+  const commentRef = useRef<HTMLTextAreaElement>(null);
+  const prevKey = useChord("prevStudent");
+  const nextKey = useChord("nextStudent");
+  useImperativeHandle(handle, () => ({
+    setPoints: (n) => {
+      setPoints(formatPoints(n));
+      pointsRef.current?.focus();
+    },
+    focusComment: () => commentRef.current?.focus(),
+  }));
 
   useEffect(() => {
     pointsRef.current?.focus();
@@ -352,12 +546,13 @@ function GradePanel({
   };
 
   return (
-    <section className="grade__panel" aria-label={`${entry.name}'s answer`}>
+    <section className="grade__panel" aria-label={`${name}'s answer`}>
       <div className="grade__panel-head">
         <div>
-          <h3 className="grade__who">{entry.name}</h3>
+          <h3 className="grade__who">{name}</h3>
           <div className="muted small">
-            <span className="mono">{entry.student_id}</span> · {STATUS[entry.status].label}
+            {!hideId && <span className="mono">{entry.student_id} · </span>}
+            {STATUS[entry.status].label}
           </div>
         </div>
         <div className="grade__nav">
@@ -369,6 +564,7 @@ function GradePanel({
             iconOnly
             icon="arrow-up"
             aria-label="Previous student"
+            title={prevKey ? `Previous student (${prevKey})` : "Previous student"}
             disabled={index === 0}
             onClick={() => onStep(-1)}
           />
@@ -377,6 +573,7 @@ function GradePanel({
             iconOnly
             icon="arrow-down"
             aria-label="Next student"
+            title={nextKey ? `Next student (${nextKey})` : "Next student"}
             disabled={index === count - 1}
             onClick={() => onStep(1)}
           />
@@ -416,6 +613,7 @@ function GradePanel({
             <span className="grade__points-field">
               <input
                 ref={pointsRef}
+                data-keys="prevStudent nextStudent"
                 className="dk-input mono"
                 inputMode="decimal"
                 value={points}
@@ -443,6 +641,7 @@ function GradePanel({
         <label className="dk-field grade__comment">
           <span className="dk-field__label">Comment (optional, included in the export)</span>
           <textarea
+            ref={commentRef}
             className="dk-input"
             rows={2}
             value={comment}
@@ -463,7 +662,9 @@ function GradePanel({
             </Button>
           )}
           <span className="grade__spacer" />
-          <span className="muted small">Enter saves and moves on</span>
+          <span className="muted small">
+            Enter saves and moves on · {nextKey ? `${prevKey} ${nextKey} students · ` : ""}more shortcuts in Settings
+          </span>
           <Button type="submit" variant="primary" disabled={invalid || (!changed && value === null)}>
             {changed || !entry.grade ? "Save and next" : "Next"}
           </Button>
@@ -701,5 +902,251 @@ function IoBlock({ label, text, wide }: { label: string; text: string; wide?: bo
       <div className="dk-kicker">{label}</div>
       <pre className="runner__output">{text || " "}</pre>
     </div>
+  );
+}
+
+function GradeToolbar({
+  grouped,
+  groups,
+  onGrouped,
+  hideNames,
+}: {
+  grouped: boolean;
+  groups: number;
+  onGrouped(on: boolean): void;
+  hideNames: boolean;
+}) {
+  const groupKeyHint = useChord("toggleGroups");
+  return (
+    <div className="grade__toolbar">
+      <Segmented<"one" | "groups">
+        label="Grade"
+        value={grouped ? "groups" : "one"}
+        onChange={(v) => onGrouped(v === "groups")}
+        options={[
+          { value: "one", label: "One student at a time", icon: "person" },
+          { value: "groups", label: "Identical answers together", icon: "group-by-ref-type" },
+        ]}
+      />
+      {grouped && (
+        <span className="muted small">
+          {groups === 1 ? "Everyone answered the same." : `${groups} different answers`}
+        </span>
+      )}
+      <span className="grade__spacer" />
+      {groupKeyHint && <span className="muted small">{groupKeyHint} switches</span>}
+      <Button
+        size="sm"
+        variant="ghost"
+        icon={hideNames ? "eye-closed" : "eye"}
+        aria-pressed={hideNames}
+        title="Blind grading: show “Student 1”, “Student 2”… instead of names"
+        onClick={() => prefs.set({ hideNames: !hideNames })}
+      >
+        {hideNames ? "Names hidden" : "Hide names"}
+      </Button>
+    </div>
+  );
+}
+
+/** The points every student in a group has, "mixed", or null if none have points. */
+function groupPoints(g: AnswerGroup): number | "mixed" | null {
+  const pts = g.entries.map(currentPoints);
+  if (pts.every((p) => p === null)) return null;
+  const first = pts[0];
+  return pts.every((p) => p === first) ? first! : "mixed";
+}
+
+function GroupPanel({
+  handle,
+  question,
+  group,
+  index,
+  count,
+  nameOf,
+  onApply,
+  onOpenStudent,
+  onStep,
+}: {
+  handle: RefObject<PanelHandle | null>;
+  question: Question;
+  group: AnswerGroup;
+  index: number;
+  count: number;
+  nameOf(e: GradingEntry): string;
+  onApply(targets: GradingEntry[], points: number, comment: string): Promise<void>;
+  onOpenStudent(key: string): void;
+  onStep(step: 1 | -1): void;
+}) {
+  const sample = group.entries[0]!;
+  const shared = groupPoints(group);
+  const [points, setPoints] = useState(typeof shared === "number" ? formatPoints(shared) : "");
+  const [comment, setComment] = useState("");
+  const [busy, setBusy] = useState(false);
+  const pointsRef = useRef<HTMLInputElement>(null);
+  const commentRef = useRef<HTMLTextAreaElement>(null);
+  useImperativeHandle(handle, () => ({
+    setPoints: (n) => {
+      setPoints(formatPoints(n));
+      pointsRef.current?.focus();
+    },
+    focusComment: () => commentRef.current?.focus(),
+  }));
+  useEffect(() => {
+    pointsRef.current?.focus();
+    pointsRef.current?.select();
+  }, []);
+
+  const value = points.trim() === "" ? null : Number(points);
+  const invalid = value === null || !Number.isFinite(value) || value < 0 || value > question.points;
+  const withoutPoints = group.entries.filter((e) => currentPoints(e) === null);
+  // Your own grades are never replaced unless you say so; automatic ones count as "without".
+  const byHand = group.entries.filter((e) => e.grade);
+
+  const apply = async (targets: GradingEntry[]) => {
+    if (invalid || value === null || targets.length === 0) return;
+    setBusy(true);
+    try {
+      await onApply(targets, value, comment);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const ungradedTargets = group.entries.filter((e) => !e.grade);
+
+  return (
+    <section className="grade__panel" aria-label="A group of identical answers">
+      <div className="grade__panel-head">
+        <div>
+          <h3 className="grade__who">
+            {group.entries.length === 1 ? "1 student" : `${group.entries.length} students`} answered this
+          </h3>
+          <div className="muted small">
+            {withoutPoints.length === 0 ? "All of them have points." : `${withoutPoints.length} without points yet.`}
+            {byHand.length > 0 && ` ${byHand.length} graded by you.`}
+          </div>
+        </div>
+        <div className="grade__nav">
+          <span className="muted small">
+            Answer {index + 1} of {count}
+          </span>
+          <Button
+            size="sm"
+            iconOnly
+            icon="arrow-up"
+            aria-label="Previous answer"
+            disabled={index === 0}
+            onClick={() => onStep(-1)}
+          />
+          <Button
+            size="sm"
+            iconOnly
+            icon="arrow-down"
+            aria-label="Next answer"
+            disabled={index === count - 1}
+            onClick={() => onStep(1)}
+          />
+        </div>
+      </div>
+
+      <div className="grade__answer dk-selectable">
+        <AnswerBody question={question} answer={sample.answer} />
+        <div className="grade__members">
+          <div className="dk-kicker">Students</div>
+          <ul>
+            {group.entries.map((e) => {
+              const pts = currentPoints(e);
+              return (
+                <li key={e.key}>
+                  <button
+                    className="link-button"
+                    title="Grade this student on their own"
+                    onClick={() => onOpenStudent(e.key)}
+                  >
+                    {nameOf(e)}
+                  </button>
+                  <span className={cx("mono small", pts === null && "muted")}>
+                    {pts === null ? "–" : formatPoints(pts)}
+                    {e.grade && <Icon name="edit" className="grade__hand" label="Graded by you" />}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      </div>
+
+      <form
+        className="grade__form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void apply(ungradedTargets.length > 0 ? ungradedTargets : group.entries);
+        }}
+      >
+        {sample.auto.status === "graded" && (
+          <p className="grade__auto small">
+            <Icon name="symbol-event" />
+            Graded automatically: {formatPoints(sample.auto.points)} of {formatPoints(sample.auto.max_points)}
+            {sample.auto.detail ? ` (${sample.auto.detail})` : ""}.
+          </p>
+        )}
+        <div className="grade__form-row">
+          <label className="dk-field grade__points">
+            <span className="dk-field__label">Points for each</span>
+            <span className="grade__points-field">
+              <input
+                ref={pointsRef}
+                data-keys="prevStudent nextStudent"
+                className="dk-input mono"
+                inputMode="decimal"
+                value={points}
+                placeholder="–"
+                aria-invalid={points.trim() !== "" && invalid}
+                onChange={(e) => setPoints(e.target.value)}
+              />
+              <span className="muted">/ {formatPoints(question.points)}</span>
+            </span>
+          </label>
+          <div className="grade__quick">
+            <Button size="sm" onClick={() => setPoints("0")}>
+              0
+            </Button>
+            {question.points >= 2 && (
+              <Button size="sm" onClick={() => setPoints(formatPoints(question.points / 2))}>
+                Half
+              </Button>
+            )}
+            <Button size="sm" onClick={() => setPoints(formatPoints(question.points))}>
+              Full
+            </Button>
+          </div>
+        </div>
+        <label className="dk-field grade__comment">
+          <span className="dk-field__label">Comment for each (optional)</span>
+          <textarea
+            ref={commentRef}
+            className="dk-input"
+            rows={2}
+            value={comment}
+            onChange={(e) => setComment(e.target.value)}
+          />
+        </label>
+        <div className="grade__actions">
+          <span className="grade__spacer" />
+          {byHand.length > 0 && ungradedTargets.length > 0 && (
+            <Button disabled={invalid || busy} onClick={() => void apply(group.entries)}>
+              Give all {group.entries.length}, replacing your {byHand.length}
+            </Button>
+          )}
+          <Button type="submit" variant="primary" disabled={invalid || busy}>
+            {busy
+              ? "Saving…"
+              : ungradedTargets.length > 0
+                ? `Give ${ungradedTargets.length === 1 ? "1 student" : `${ungradedTargets.length} students`} these points`
+                : `Replace all ${group.entries.length}`}
+          </Button>
+        </div>
+      </form>
+    </section>
   );
 }

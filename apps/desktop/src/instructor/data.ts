@@ -12,7 +12,7 @@ type Resource<T> = {
   refresh(): Promise<void>;
 };
 
-function resource<T>(load: () => Promise<T>): Resource<T> {
+export function resource<T>(load: () => Promise<T>): Resource<T> {
   let state: { data: T | null; error: string | null } = { data: null, error: null };
   let inFlight: Promise<void> | null = null;
   let again = false;

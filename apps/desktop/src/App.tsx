@@ -4,6 +4,10 @@ import { StudentApp } from "./student/StudentApp";
 import { InstructorApp } from "./instructor/InstructorApp";
 import { UpdatePrompt } from "./updates/UpdatePrompt";
 import { useUpdateChecks } from "./updates/updater";
+import { prefs, zoomStep } from "./settings/prefs";
+import { useKeybinds } from "./settings/keys";
+
+prefs.init();
 
 type Role = "student" | "instructor";
 const ROLE_KEY = "deskcheck.role";
@@ -19,6 +23,13 @@ function savedRole(): Role | null {
  */
 export function App() {
   const [role, setRole] = useState<Role | null>(savedRole);
+
+  // Text size works everywhere, exams included.
+  useKeybinds({
+    zoomIn: () => prefs.set({ zoom: zoomStep(prefs.get().zoom, 1) }),
+    zoomOut: () => prefs.set({ zoom: zoomStep(prefs.get().zoom, -1) }),
+    zoomReset: () => prefs.set({ zoom: 1 }),
+  });
 
   const choose = (next: Role | null) => {
     if (next) localStorage.setItem(ROLE_KEY, next);

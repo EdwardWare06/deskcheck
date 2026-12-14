@@ -10,6 +10,8 @@ import { LiveExam } from "./screens/LiveExam";
 import { api } from "./tauri";
 import { UpdatePrompt } from "../updates/UpdatePrompt";
 import { checkForUpdates, useUpdateChecks } from "../updates/updater";
+import { prefs, usePrefs, zoomLabel, zoomStep } from "../settings/prefs";
+import { useChord } from "../settings/keys";
 
 type Screen =
   | { kind: "home"; error?: string }
@@ -21,6 +23,9 @@ type Screen =
 export function StudentApp({ onSwitchRole }: { onSwitchRole(): void }) {
   const [screen, setScreen] = useState<Screen>({ kind: "home" });
   const [themePref, setThemePref, theme] = useTheme();
+  const p = usePrefs();
+  const zoomInKey = useChord("zoomIn");
+  const zoomOutKey = useChord("zoomOut");
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [resume, setResume] = useState<ResumeInfo | null>(null);
 
@@ -94,6 +99,24 @@ export function StudentApp({ onSwitchRole }: { onSwitchRole(): void }) {
               icon: themePref === t ? "check" : "blank",
               onSelect: () => setThemePref(t),
             })),
+            "separator" as const,
+            {
+              label: "Bigger text",
+              icon: "zoom-in",
+              hint: `${zoomLabel(p.zoom)} now · ${zoomInKey}`,
+              onSelect: () => prefs.set({ zoom: zoomStep(p.zoom, 1) }),
+            },
+            {
+              label: "Smaller text",
+              icon: "zoom-out",
+              hint: zoomOutKey,
+              onSelect: () => prefs.set({ zoom: zoomStep(p.zoom, -1) }),
+            },
+            {
+              label: "Higher contrast",
+              icon: p.highContrast ? "check" : "blank",
+              onSelect: () => prefs.set({ highContrast: !p.highContrast }),
+            },
             "separator" as const,
             {
               label: "Check for updates",

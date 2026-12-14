@@ -13,4 +13,9 @@ closed: boolean,
  * Counts as of the last time hosting stopped. Missing for a session that
  * has never been stopped cleanly; filled in when the list is read.
  */
-stats?: SessionStats, };
+stats?: SessionStats, 
+/**
+ * The session this one is a makeup exam for: the same exam, for students
+ * who missed it.
+ */
+makeup_of?: string, };
