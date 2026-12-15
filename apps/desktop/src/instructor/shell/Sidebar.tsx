@@ -72,11 +72,11 @@ export function Sidebar({ page, onSwitchRole }: { page: Page | null; onSwitchRol
           type="button"
           className="sidebar__live"
           onClick={w.openLive}
-          title={collapsed ? `Live now: ${w.live.title}` : undefined}
+          title={collapsed ? `${w.live.phase === "ended" ? "Ended" : "Live now"}: ${w.live.title}` : undefined}
         >
-          <span className="live-dot" aria-hidden />
+          <span className={w.live.phase === "ended" ? "live-dot live-dot--ended" : "live-dot"} aria-hidden />
           <span className="sidebar__live-text sidebar__label">
-            <span className="dk-kicker">Live now</span>
+            <span className="dk-kicker">{w.live.phase === "ended" ? "Ended · close to finish" : "Live now"}</span>
             <span className="sidebar__live-title">{w.live.title}</span>
           </span>
           {w.live.attention > 0 && <span className="sidebar__badge">{w.live.attention}</span>}

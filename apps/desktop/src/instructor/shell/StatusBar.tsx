@@ -27,7 +27,7 @@ function LiveSegment({ live }: { live: LiveStatus }) {
   const clock = useCountdown(live.remainingMs, live.reportedAt, live.phase === "running");
   return (
     <button type="button" className="statusbar__item statusbar__live" onClick={w.openLive}>
-      <span className="live-dot" aria-hidden />
+      <span className={live.phase === "ended" ? "live-dot live-dot--ended" : "live-dot"} aria-hidden />
       <span>{PHASE[live.phase]}</span>
       <span className="mono">{formatJoinCode(live.joinCode)}</span>
       {live.phase !== "lobby" && live.phase !== "ended" && clock !== undefined && (

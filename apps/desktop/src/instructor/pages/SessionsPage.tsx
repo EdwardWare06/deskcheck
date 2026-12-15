@@ -102,7 +102,9 @@ export function SessionsPage({ liveSessionId }: { liveSessionId: string | null }
                       )}
                     </td>
                     <td>
-                      {isLive ? (
+                      {isLive && w.live?.phase === "ended" ? (
+                        <Tag>Ended, still open</Tag>
+                      ) : isLive ? (
                         <Tag tone="accent">
                           <span className="live-dot live-dot--sm" aria-hidden /> Live
                         </Tag>

@@ -162,6 +162,22 @@ fn questions_are_only_sent_once_the_exam_starts() {
 }
 
 #[test]
+fn announcements_are_only_sent_during_the_exam() {
+    let mut h = Harness::new(sample_exam());
+    h.hello(1, "Ada Lovelace", "cwid001", None);
+    assert!(h.command(Command::Announce { text: "Starting soon".into() }).is_err());
+
+    h.command(Command::Start).unwrap();
+    h.drain(1);
+    h.command(Command::Announce { text: "Question 3 has a typo".into() }).unwrap();
+    let msgs = h.drain(1);
+    assert!(msgs.iter().any(|m| matches!(m, HostMessage::Announcement { text, .. } if text == "Question 3 has a typo")));
+
+    h.command(Command::End).unwrap();
+    assert!(h.command(Command::Announce { text: "Too late".into() }).is_err());
+}
+
+#[test]
 fn journal_entries_are_acked_once_and_in_order() {
     let mut h = Harness::new(sample_exam());
     h.hello(1, "Ada", "a1", None);

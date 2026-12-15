@@ -913,6 +913,11 @@ impl Session {
                 self.emit_student(&key, now);
             }
             Command::Announce { text } => {
+                // Students see announcements on the exam screen only. In the
+                // waiting room the student app has nowhere to show them.
+                if !matches!(self.timing.phase(), HostPhase::Running | HostPhase::Paused) {
+                    return Err(CommandError::Invalid("Announcements can only be sent while the exam is in progress."));
+                }
                 let text = text.trim().to_owned();
                 if text.is_empty() {
                     return Err(CommandError::Invalid("The announcement is empty."));

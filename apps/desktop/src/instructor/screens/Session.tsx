@@ -222,7 +222,7 @@ export function Session({
               End exam
             </Button>
           )}
-          {snap.phase !== "ended" && (
+          {(snap.phase === "running" || snap.phase === "paused") && (
             <Button icon="megaphone" onClick={() => setAnnouncing(true)}>
               Announce
             </Button>

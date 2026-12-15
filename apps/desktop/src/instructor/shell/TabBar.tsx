@@ -58,7 +58,7 @@ export function TabBar({
           }}
         >
           {t.kind === "live" ? (
-            <span className="live-dot" aria-hidden />
+            <span className={t.live?.phase === "ended" ? "live-dot live-dot--ended" : "live-dot"} aria-hidden />
           ) : (
             <Icon name={ICON[t.kind]} className="tab__icon" />
           )}

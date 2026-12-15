@@ -4,9 +4,10 @@ import { Banner, Button, EmptyState, MenuButton, Progress, Segmented, Tag, cx, p
 import { instructorApi } from "../api";
 import { pickCsvPath } from "../dialogs";
 import { GRADES_CHANGED, onboarding, useResource } from "../data";
-import { formatPoints, useWorkspace } from "../workspace";
+import { formatPoints } from "../workspace";
 import { canvasStatusResource } from "../canvas/data";
 import { CanvasExportDialog } from "../canvas/CanvasExportDialog";
+import { CanvasTokenDialog } from "../canvas/CanvasSettings";
 import { QuestionStatsView } from "./QuestionStats";
 import { STATUS } from "./status";
 import "../pools.css";
@@ -80,8 +81,8 @@ export function Results({
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<"scores" | "stats">("scores");
   const [canvasOpen, setCanvasOpen] = useState(false);
+  const [connecting, setConnecting] = useState(false);
   const canvas = useResource(canvasStatusResource);
-  const w = useWorkspace();
 
   const load = useCallback(async () => {
     try {
@@ -171,9 +172,9 @@ export function Results({
                 icon: "cloud-upload",
                 hint: canvas.data?.connected
                   ? "Send grades to a course's gradebook"
-                  : "Connect Canvas in Settings first",
+                  : "Connect your Canvas account first",
                 disabled: table.students.length === 0,
-                onSelect: () => (canvas.data?.connected ? setCanvasOpen(true) : w.go("settings")),
+                onSelect: () => (canvas.data?.connected ? setCanvasOpen(true) : setConnecting(true)),
               },
               {
                 label: "CSV file…",
@@ -188,6 +189,15 @@ export function Results({
           </MenuButton>
         </div>
       </div>
+      <CanvasTokenDialog
+        open={connecting}
+        reason="missing"
+        onClose={() => setConnecting(false)}
+        onConnected={() => {
+          setConnecting(false);
+          setCanvasOpen(true);
+        }}
+      />
       {table.students.length > 0 && (
         <CanvasExportDialog
           open={canvasOpen}

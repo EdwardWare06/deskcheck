@@ -112,7 +112,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose(): vo
         ? [
             {
               id: "go:live",
-              label: `Go to the live exam`,
+              label: w.live.phase === "ended" ? "Go to the ended exam" : "Go to the live exam",
               detail: w.live.title,
               icon: "broadcast",
               group: "Go to",

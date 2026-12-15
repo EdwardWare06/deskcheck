@@ -1210,6 +1210,13 @@ td.row-actions > * + * {
   opacity: 0;
   animation: live-pulse 2s var(--dk-ease) infinite;
 }
+/* The exam has ended but its session is still open: no pulse. */
+.live-dot--ended {
+  background: var(--dk-text-faint);
+}
+.live-dot--ended::after {
+  display: none;
+}
 .live-dot--sm {
   display: inline-block;
   width: 6px;

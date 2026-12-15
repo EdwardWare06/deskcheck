@@ -10,8 +10,10 @@ import type {
 } from "@deskcheck/protocol";
 import { Banner, Button, Checkbox, Dialog, Icon, Progress, TextField, pluralize, toast } from "@deskcheck/ui";
 import { formatPoints } from "../workspace";
-import { canvasApi } from "./api";
+import { useResource } from "../data";
+import { canvasApi, tokenProblem } from "./api";
 import { canvasCoursesResource } from "./data";
+import { CanvasTokenDialog } from "./CanvasSettings";
 import { CoursePicker } from "./CoursePicker";
 import { matchStudents } from "./match";
 import "./canvas.css";
@@ -53,12 +55,30 @@ export function CanvasExportDialog({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<CanvasExportResult | null>(null);
+  // Set when Canvas has no token or refused the stored one (it expired).
+  const [reconnect, setReconnect] = useState<"missing" | "rejected" | null>(null);
+  // Changes after a new token is stored, to load the class list again.
+  const [connection, setConnection] = useState(0);
+  const courses = useResource(canvasCoursesResource);
+
+  const fail = (e: unknown) => {
+    const problem = tokenProblem(e);
+    if (problem) setReconnect(problem);
+    else setError(String(e));
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const problem = courses.error ? tokenProblem(courses.error) : null;
+    if (problem) setReconnect(problem);
+  }, [open, courses.error]);
 
   // Start from the course (and assignment) this session was linked to before.
   useEffect(() => {
     if (!open) return;
     setResult(null);
     setError(null);
+    setReconnect(null);
     setManual({});
     let stale = false;
     void Promise.all([canvasApi.sessionLink(sessionId).catch(() => null), canvasCoursesResource.refresh()]).then(
@@ -91,12 +111,12 @@ export function CanvasExportDialog({
         setRoster(s);
         setAssignments(a);
       },
-      (e) => !stale && setError(String(e)),
+      (e) => !stale && fail(e),
     );
     return () => {
       stale = true;
     };
-  }, [course]);
+  }, [course, connection]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const students = table.students.map((s, i) => ({ ...s, index: i })).filter((s) => s.status !== "removed");
   const matches = useMemo(() => (roster ? matchStudents(students, roster) : new Map()), [roster, students.length]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -134,11 +154,26 @@ export function CanvasExportDialog({
       );
       setResult(r);
     } catch (e) {
-      setError(String(e));
+      fail(e);
     } finally {
       setBusy(false);
     }
   };
+
+  if (reconnect) {
+    return (
+      <CanvasTokenDialog
+        open={open}
+        reason={reconnect}
+        onClose={onClose}
+        onConnected={() => {
+          setReconnect(null);
+          setError(null);
+          setConnection((n) => n + 1);
+        }}
+      />
+    );
+  }
 
   if (result) {
     return (

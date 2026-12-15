@@ -31,8 +31,9 @@ const GRADE_BATCH: usize = 500;
 const MAX_PAGES: usize = 200;
 const PROGRESS_CAP: Duration = Duration::from_secs(120);
 
-const TOKEN_REJECTED: &str =
-    "Canvas didn't accept that token. Make a new one under Account → Settings → New access token.";
+// The frontend recognizes these two messages and asks for a new token
+// (apps/desktop/src/instructor/canvas/api.ts, tokenProblem). Change both together.
+const TOKEN_REJECTED: &str = "Canvas didn't accept the access token. It may have expired: Canvas tokens can last 90 days at most. Make a new one under Account → Settings → New access token.";
 const NOT_ALLOWED: &str = "Your Canvas account isn't allowed to do that in this course.";
 const NOT_FOUND: &str = "Canvas couldn't find that course or assignment.";
 const NOT_CONNECTED: &str = "Connect Deskcheck to Canvas first.";

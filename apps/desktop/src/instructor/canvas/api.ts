@@ -10,6 +10,22 @@ import type {
   SessionCanvasLink,
 } from "@deskcheck/protocol";
 
+// Exact messages from src-tauri/src/instructor/canvas.rs (NOT_CONNECTED and
+// TOKEN_REJECTED). Change both sides together.
+const NOT_CONNECTED = "Connect Deskcheck to Canvas first.";
+const TOKEN_REJECTED_START = "Canvas didn't accept the access token.";
+
+/**
+ * Whether a Canvas command failed because there is no token ("missing") or
+ * because Canvas refused the stored one, usually because it expired ("rejected").
+ */
+export function tokenProblem(error: unknown): "missing" | "rejected" | null {
+  const message = String(error);
+  if (message === NOT_CONNECTED) return "missing";
+  if (message.startsWith(TOKEN_REJECTED_START)) return "rejected";
+  return null;
+}
+
 /** Typed wrappers for the Canvas commands in src-tauri/src/instructor/canvas.rs. */
 export const canvasApi = {
   /** Whether a token is stored; makes no network call. */

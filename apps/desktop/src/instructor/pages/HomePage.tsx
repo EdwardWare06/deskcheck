@@ -162,7 +162,9 @@ export function HomePage() {
                           </span>
                         </span>
                         {isLive ? (
-                          <Tag tone="accent">Live</Tag>
+                          <Tag tone={w.live?.phase === "ended" ? undefined : "accent"}>
+                            {w.live?.phase === "ended" ? "Ended" : "Live"}
+                          </Tag>
                         ) : !s.closed ? (
                           <Tag tone="warn">Can resume</Tag>
                         ) : (
@@ -194,7 +196,15 @@ function LiveCard({ live }: { live: LiveStatus }) {
     <section className="live-card" aria-label="Live session">
       <div className="live-card__main">
         <div className="live-card__kicker">
-          <span className="live-dot" aria-hidden /> Live now · {phase}
+          {live.phase === "ended" ? (
+            <>
+              <span className="live-dot live-dot--ended" aria-hidden /> Ended · close the session to finish
+            </>
+          ) : (
+            <>
+              <span className="live-dot" aria-hidden /> Live now · {phase}
+            </>
+          )}
         </div>
         <div className="live-card__title dk-display">{live.title}</div>
         <div className="live-card__facts">
