@@ -1,24 +1,69 @@
-# Builds the macOS release on Codemagic (https://codemagic.io), as a stand-in
-# for the macOS job in .github/workflows/release.yml while GitHub Actions is
-# unavailable. Start it by hand in Codemagic on main (or on a release tag): it
-# uploads the .dmg and the signed update archive to the GitHub release
-# v<version>, which must already exist.
-# Setup is in docs/RELEASING.md.
+# Builds releases on Codemagic (https://codemagic.io) while GitHub Actions is
+# unavailable. The updater key is kept here, so Codemagic also signs the
+# Windows and Linux files that were built elsewhere, and writes the update
+# feed (latest.json). Start a workflow by hand in Codemagic on main. The
+# GitHub release v<version> must already exist; make it a pre-release, not a
+# draft, so the token can find it. Setup is in docs/RELEASING.md.
+#
+#   macos-release: builds the Mac app, uploads it, then signs and writes the feed
+#   update-feed:   only signs and writes the feed (a few minutes, no build)
+
+definitions:
+  environment: &environment
+    # TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD and
+    # GH_TOKEN (a fine-grained token with Contents: read and write on this
+    # repository), all marked secure.
+    groups:
+      - deskcheck_release
+    node: latest
+    vars:
+      CI: "true"
+  scripts:
+    - &release_tag
+      name: Release to upload to
+      script: |
+        conf=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
+        TAG="${CM_TAG:-v$conf}"
+        if [ "$TAG" != "v$conf" ]; then
+          echo "Tag $TAG doesn't match the app version $conf."
+          exit 1
+        fi
+        gh release view "$TAG" --repo EdwardWare06/deskcheck --json name --jq .name
+        echo "TAG=$TAG" >> "$CM_ENV"
+    # Windows and Linux are built elsewhere and uploaded without update
+    # signatures. Sign each of their files that has no .sig on the release
+    # yet, then write latest.json from every .sig on the release.
+    - &sign_and_feed
+      name: Sign the Windows and Linux files, and write the update feed
+      script: |
+        set -euo pipefail
+        repo=EdwardWare06/deskcheck
+        mkdir -p feed/files feed/sigs
+        gh release view "$TAG" --repo "$repo" --json assets --jq '.assets[].name' > feed/assets.txt
+        for name in $(grep -E '(-setup\.exe|\.msi|\.deb|\.AppImage)$' feed/assets.txt || true); do
+          if ! grep -qxF "$name.sig" feed/assets.txt; then
+            gh release download "$TAG" --repo "$repo" --pattern "$name" --dir feed/files --clobber
+            pnpm --filter @deskcheck/desktop tauri signer sign "$PWD/feed/files/$name"
+            gh release upload "$TAG" "feed/files/$name.sig" --clobber --repo "$repo"
+          fi
+        done
+        gh release view "$TAG" --repo "$repo" --json assets --jq '.assets[].name' > feed/assets.txt
+        gh release view "$TAG" --repo "$repo" --json body --jq '.body' > feed/notes.md
+        gh release download "$TAG" --repo "$repo" --pattern '*.sig' --dir feed/sigs --clobber
+        node scripts/updater-manifest.mjs \
+          --version "$TAG" \
+          --base-url "https://github.com/$repo/releases/download/$TAG" \
+          --sigs feed/sigs --assets feed/assets.txt --notes feed/notes.md \
+          --out feed/latest.json
+        cat feed/latest.json
+        gh release upload "$TAG" feed/latest.json --clobber --repo "$repo"
 
 workflows:
   macos-release:
     name: macOS release (universal .dmg)
     instance_type: mac_mini_m2
     max_build_duration: 60
-    environment:
-      # TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD and
-      # GH_TOKEN (a fine-grained token with Contents: read and write on this
-      # repository), all marked secure.
-      groups:
-        - deskcheck_release
-      node: latest
-      vars:
-        CI: "true"
+    environment: *environment
     scripts:
       - name: Toolchains
         script: |
@@ -27,15 +72,7 @@ workflows:
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           corepack enable
           command -v gh >/dev/null || brew install gh
-      - name: Release to upload to
-        script: |
-          conf=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
-          TAG="${CM_TAG:-v$conf}"
-          if [ "$TAG" != "v$conf" ]; then
-            echo "Tag $TAG doesn't match the app version $conf."
-            exit 1
-          fi
-          echo "TAG=$TAG" >> "$CM_ENV"
+      - *release_tag
       - name: Build
         script: |
           source "$HOME/.cargo/env"
@@ -43,37 +80,30 @@ workflows:
           pnpm --filter @deskcheck/desktop tauri build --target universal-apple-darwin --bundles app,dmg
       - name: Upload to the release
         script: |
+          set -euo pipefail
           bundle=target/universal-apple-darwin/release/bundle
           archive="$bundle/macos/Deskcheck_${TAG#v}_universal.app.tar.gz"
           mv "$bundle/macos/Deskcheck.app.tar.gz" "$archive"
           mv "$bundle/macos/Deskcheck.app.tar.gz.sig" "$archive.sig"
           gh release upload "$TAG" "$bundle"/dmg/*.dmg "$archive" "$archive.sig" --clobber --repo EdwardWare06/deskcheck
-      # Windows and Linux are built elsewhere and uploaded without update
-      # signatures, because the updater key lives here (docs/RELEASING.md).
-      # Sign each of their files that has no .sig on the release yet, then
-      # write latest.json from every .sig on the release.
-      - name: Sign the Windows and Linux files, and write the update feed
-        script: |
-          repo=EdwardWare06/deskcheck
-          mkdir -p feed/files feed/sigs
-          gh release view "$TAG" --repo "$repo" --json assets --jq '.assets[].name' > feed/assets.txt
-          for name in $(grep -E '(-setup\.exe|\.msi|\.deb|\.AppImage)$' feed/assets.txt); do
-            if ! grep -qxF "$name.sig" feed/assets.txt; then
-              gh release download "$TAG" --repo "$repo" --pattern "$name" --dir feed/files --clobber
-              pnpm --filter @deskcheck/desktop tauri signer sign "$PWD/feed/files/$name"
-              gh release upload "$TAG" "feed/files/$name.sig" --clobber --repo "$repo"
-            fi
-          done
-          gh release view "$TAG" --repo "$repo" --json assets --jq '.assets[].name' > feed/assets.txt
-          gh release view "$TAG" --repo "$repo" --json body --jq '.body' > feed/notes.md
-          gh release download "$TAG" --repo "$repo" --pattern '*.sig' --dir feed/sigs --clobber
-          node scripts/updater-manifest.mjs \
-            --version "$TAG" \
-            --base-url "https://github.com/$repo/releases/download/$TAG" \
-            --sigs feed/sigs --assets feed/assets.txt --notes feed/notes.md \
-            --out feed/latest.json
-          cat feed/latest.json
-          gh release upload "$TAG" feed/latest.json --clobber --repo "$repo"
+      - *sign_and_feed
     artifacts:
       - target/universal-apple-darwin/release/bundle/dmg/*.dmg
       - target/universal-apple-darwin/release/bundle/macos/*.tar.gz*
+
+  update-feed:
+    name: Sign Windows and Linux files, write update feed
+    instance_type: mac_mini_m2
+    max_build_duration: 20
+    environment: *environment
+    scripts:
+      - name: Toolchains
+        script: |
+          corepack enable
+          command -v gh >/dev/null || brew install gh
+      - *release_tag
+      - name: Install
+        script: pnpm install --frozen-lockfile
+      - *sign_and_feed
+    artifacts:
+      - feed/latest.json
