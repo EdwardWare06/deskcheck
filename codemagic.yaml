@@ -48,6 +48,32 @@ workflows:
           mv "$bundle/macos/Deskcheck.app.tar.gz" "$archive"
           mv "$bundle/macos/Deskcheck.app.tar.gz.sig" "$archive.sig"
           gh release upload "$TAG" "$bundle"/dmg/*.dmg "$archive" "$archive.sig" --clobber --repo EdwardWare06/deskcheck
+      # Windows and Linux are built elsewhere and uploaded without update
+      # signatures, because the updater key lives here (docs/RELEASING.md).
+      # Sign each of their files that has no .sig on the release yet, then
+      # write latest.json from every .sig on the release.
+      - name: Sign the Windows and Linux files, and write the update feed
+        script: |
+          repo=EdwardWare06/deskcheck
+          mkdir -p feed/files feed/sigs
+          gh release view "$TAG" --repo "$repo" --json assets --jq '.assets[].name' > feed/assets.txt
+          for name in $(grep -E '(-setup\.exe|\.msi|\.deb|\.AppImage)$' feed/assets.txt); do
+            if ! grep -qxF "$name.sig" feed/assets.txt; then
+              gh release download "$TAG" --repo "$repo" --pattern "$name" --dir feed/files --clobber
+              pnpm --filter @deskcheck/desktop tauri signer sign "$PWD/feed/files/$name"
+              gh release upload "$TAG" "feed/files/$name.sig" --clobber --repo "$repo"
+            fi
+          done
+          gh release view "$TAG" --repo "$repo" --json assets --jq '.assets[].name' > feed/assets.txt
+          gh release view "$TAG" --repo "$repo" --json body --jq '.body' > feed/notes.md
+          gh release download "$TAG" --repo "$repo" --pattern '*.sig' --dir feed/sigs --clobber
+          node scripts/updater-manifest.mjs \
+            --version "$TAG" \
+            --base-url "https://github.com/$repo/releases/download/$TAG" \
+            --sigs feed/sigs --assets feed/assets.txt --notes feed/notes.md \
+            --out feed/latest.json
+          cat feed/latest.json
+          gh release upload "$TAG" feed/latest.json --clobber --repo "$repo"
     artifacts:
       - target/universal-apple-darwin/release/bundle/dmg/*.dmg
       - target/universal-apple-darwin/release/bundle/macos/*.tar.gz*

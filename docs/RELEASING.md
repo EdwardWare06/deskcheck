@@ -169,3 +169,10 @@ gh release upload vX.Y.Z target/release/bundle/msi/*.msi* target/release/bundle/
 ```
 
 **The update feed** comes last, once the other files are on the release: download the `.sig` files into a folder and run `scripts/updater-manifest.mjs` (see the comment at its top), then upload the `latest.json` it writes. Platforms without files are simply left out of the feed.
+
+**Without the updater key on hand.** The Codemagic workflow can do the signing and the feed. Use this when the key isn't on the computer that builds Windows or Linux.
+
+1. Create the release as a **draft**, so installed copies don't see it before it has a feed.
+2. Build Windows (above) and Linux (`tauri build --bundles deb,appimage` on Ubuntu 22.04, so the packages also run on newer distributions). Without the key, the build stops at signing after it writes the installers. Upload the `-setup.exe`, `.msi`, `.deb` and `.AppImage` files with no `.sig` files.
+3. Start the Codemagic **macOS release** build. After the Mac files, it signs each Windows and Linux file that has no `.sig` yet, uploads the signatures, and writes and uploads `latest.json`.
+4. Publish the release.
